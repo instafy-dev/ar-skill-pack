@@ -1,0 +1,89 @@
+import { check } from './glb.mjs';
+
+export function pose(at = [0, 0, 0], yaw = 0, scale = 1) {
+  check(Array.isArray(at) && at.length === 3 && at.every(Number.isFinite), 'Expected x,y,z in metres.');
+  check(Number.isFinite(yaw), 'Yaw must be in degrees.');
+  check(Number.isFinite(scale) && scale > 0, 'Scale must be positive.');
+  const half = (yaw % 360) * Math.PI / 360;
+  return { translation: at, rotation: [0, Math.sin(half), 0, Math.cos(half)], scale: [scale, scale, scale] };
+}
+
+function linearColor(hex = '#387aaf') {
+  check(typeof hex === 'string' && /^#[\da-f]{6}$/i.test(hex), 'Use a six-digit hex color such as #387aaf.');
+  const rgb = hex.slice(1).match(/../g).map(channel => {
+    const s = parseInt(channel, 16) / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return [...rgb, 1];
+}
+
+// Sweep a clockwise outline in XZ up the Y axis. Each face has its own normals.
+function solid({ shape, size, radius, height }) {
+  const box = shape === 'box';
+  check(box || shape === 'cylinder', 'Use box or cylinder.');
+  const dimensions = box ? size : [radius, height];
+  check(Array.isArray(dimensions) && dimensions.length === (box ? 3 : 2)
+    && dimensions.every(m => Number.isFinite(m) && m >= 0.000001 && m <= 10000),
+    'Dimensions must be positive metres between 0.000001 and 10000.');
+  const [x, h, z] = box ? [size[0] / 2, size[1], size[2] / 2] : [radius, height, radius];
+  const ring = box ? [[x, z], [x, -z], [-x, -z], [-x, z]] :
+    Array.from({ length: 48 }, (_, i) => [x * Math.cos(i * Math.PI / 24), -z * Math.sin(i * Math.PI / 24)]);
+  const positions = [], normals = [];
+  function face(normal, ...points) {
+    for (const point of points) {
+      positions.push(...point);
+      normals.push(...normal);
+    }
+  }
+  for (let i = 0; i < ring.length; i++) {
+    const [u, v] = ring[i], [r, s] = ring[(i + 1) % ring.length];
+    const a = [u, 0, v], b = [r, 0, s], c = [u, h, v], d = [r, h, s];
+    const length = Math.hypot(v - s, r - u);
+    face([(v - s) / length, 0, (r - u) / length], a, b, d, a, d, c);
+    face([0, 1, 0], [0, h, 0], c, d);
+    face([0, -1, 0], [0, 0, 0], b, a);
+  }
+  return { positions, normals, min: [-x, 0, -z], max: [x, h, z] };
+}
+
+export function build(recipe) {
+  const objects = recipe?.objects;
+  check(Array.isArray(objects) && objects.length > 0 && objects.length <= 128 &&
+    Object.keys(recipe).length === 1, 'Expected a JSON object with an objects list of 1–128 parts.');
+  const doc = { asset: { version: '2.0', generator: 'Instafy AR' }, scene: 0,
+    scenes: [{ nodes: [] }], nodes: [], meshes: [], materials: [], buffers: [],
+    bufferViews: [], accessors: [] };
+  const chunks = [];
+  let offset = 0;
+  function vectors(values, bounds = {}) {
+    const data = Buffer.alloc(values.length * 4);
+    values.forEach((value, i) => data.writeFloatLE(value, i * 4));
+    const bufferView = doc.bufferViews.push({ buffer: 0, byteLength: data.length, byteOffset: offset, target: 34962 }) - 1;
+    chunks.push(data);
+    offset += data.length;
+    return doc.accessors.push({ bufferView, componentType: 5126, count: values.length / 3, type: 'VEC3', ...bounds }) - 1;
+  }
+  for (const part of objects) {
+    check(part && typeof part === 'object', 'Every part must be an object.');
+    const { shape, name, note, color, at, yaw } = part;
+    const keys = ['shape', 'name', 'note', 'color', 'at', 'yaw', ...(shape === 'box' ? ['size'] : ['radius', 'height'])];
+    check(Object.keys(part).every(key => keys.includes(key)), 'Unexpected part property. Check the recipe format.');
+    check(typeof name === 'string' && name.trim() && name.length <= 80 && !doc.nodes.some(n => n.name === name),
+      'Each part needs a unique name up to 80 characters.');
+    check(note === undefined || (typeof note === 'string' && note.length <= 400), 'Notes must be text up to 400 characters.');
+    const { positions, normals, min, max } = solid(part);
+    const attributes = {
+      POSITION: vectors(positions, { min: min.map(Math.fround), max: max.map(Math.fround) }),
+      NORMAL: vectors(normals),
+    };
+    const material = doc.materials.push({ pbrMetallicRoughness: {
+      baseColorFactor: linearColor(color), metallicFactor: 0, roughnessFactor: 0.72,
+    } }) - 1;
+    const mesh = doc.meshes.push({ primitives: [{ attributes, material }] }) - 1;
+    const node = { name, mesh, ...pose(at, yaw) };
+    if (note) node.extras = { note };
+    doc.scenes[0].nodes.push(doc.nodes.push(node) - 1);
+  }
+  doc.buffers.push({ byteLength: offset });
+  return { doc, bin: Buffer.concat(chunks) };
+}

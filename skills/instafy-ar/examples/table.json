@@ -1,0 +1,27 @@
+{
+  "objects": [
+    {
+      "name": "Top",
+      "shape": "box",
+      "size": [0.8, 0.04, 0.5],
+      "at": [0, 0.41, 0],
+      "color": "#c48049",
+      "note": "The top is 45 cm above the floor."
+    },
+    {
+      "name": "Pedestal",
+      "shape": "cylinder",
+      "radius": 0.065,
+      "height": 0.38,
+      "at": [0, 0.03, 0],
+      "color": "#294841"
+    },
+    {
+      "name": "Foot",
+      "shape": "cylinder",
+      "radius": 0.21,
+      "height": 0.03,
+      "color": "#294841"
+    }
+  ]
+}
