@@ -32,6 +32,24 @@ function workspace(t) {
   return { file, ok, fail };
 }
 
+test('the installed CLI builds the same blue 20 cm cube for repeated chat previews', t => {
+  const { file, ok } = workspace(t);
+  const cube = skill + '/examples/cube.json';
+  const summary = ok('build', cube, 'cube.glb');
+  assert.deepEqual(summary, {
+    path: 'cube.glb', unit: 'metre', size: [0.2, 0.2, 0.2],
+    min: [-0.1, 0, -0.1], max: [0.1, 0.2, 0.1], triangles: 16, notes: [],
+  });
+  assert.deepEqual(ok('inspect', 'cube.glb'), summary);
+  const bytes = readFileSync(file('cube.glb'));
+  const { doc } = decode(bytes);
+  assert.equal(doc.nodes[0].name, 'Blue cube');
+  const [red, green, blue] = doc.materials[0].pbrMetallicRoughness.baseColorFactor;
+  assert.ok(blue > green && blue > red);
+  ok('build', cube, 'cube-2.glb');
+  assert.deepEqual(readFileSync(file('cube-2.glb')), bytes);
+});
+
 test('standalone installed folder builds, saves, inspects and transforms a metric model', t => {
   const { file, ok } = workspace(t);
   const md = readFileSync(file(skill + '/SKILL.md'), 'utf8');

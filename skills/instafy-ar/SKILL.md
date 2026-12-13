@@ -1,20 +1,38 @@
 ---
 name: instafy-ar
-description: Prepare and inspect metric GLB models in an Instafy space. Build simple 3D scenes from dimensions, annotate parts, rotate, move or resize a model, and guide the user through previewing it in augmented reality on a compatible phone.
-routing_keywords: augmented reality, 3D preview, view in AR, GLB, glTF, USDZ, 3D model, room layout, model scale
+description: Show 3D objects in front of the user or in their room using augmented reality. Build simple metric scenes, inspect GLBs, annotate parts, move, rotate or resize a model and return a file the user can open from chat.
+routing_keywords: augmented reality, view in AR, place in AR, in front of me, infront of me, in my room, 3D cube, 3D cylinder, 3D object, 3D model, 3D preview, view in 3D, GLB, glTF, USDZ, room layout, model scale
 ---
 
 # Instafy AR
 
 Run the bundled Node.js CLI from the space workspace root. It works offline and needs no credentials or packages. The phone handles camera permissions and placement. The CLI has no access to the camera, physical measurements or live AR sessions.
 
+## Show a model from chat
+
+Treat “Can you show me a 3D cube in front of me?” as a request to create and show the model. Skip the setup demo. Run the commands yourself and return the verified file in this turn.
+
+1. Use the requested model, dimensions and colour. For a casual preview, choose reasonable defaults for missing details and state the size. Ask for clarification only when the missing detail matters, such as a measurement needed to check a fit.
+2. Inspect an existing GLB, or build a new model from a recipe and inspect the saved file. Use a short, unused relative filename such as `cube.glb` or `cube-2.glb`. Keep the bottom of a new object at Y = 0. For “in front of me”, let the user choose a surface through the phone's viewer.
+3. Check the dimensions and return the actual relative GLB path once in inline backticks in a short sentence. Keep punctuation outside the backticks. Avoid fenced code, links, absolute paths and signed URLs. Never present an unverified file as ready.
+4. On newer compatible phones the path offers **View in AR** in chat. The user taps to start and follows the placement prompts. Tapping the filename opens the 3D preview without camera access. If no button appears, suggest opening the file in **Files**. Never claim the camera started or the model was physically placed.
+
+For an unspecified cube use the bundled blue cube, 20 cm per side. If the user specifies a different size or colour, adjust a copy of the recipe. For other objects use the scene instructions below.
+
+```sh
+node .agents/skills/instafy-ar/scripts/ar.mjs build .agents/skills/instafy-ar/examples/cube.json cube.glb
+node .agents/skills/instafy-ar/scripts/ar.mjs inspect cube.glb
+```
+
+Expect size `[0.2,0.2,0.2]` metres. A suitable reply is “Here’s `cube.glb`, a blue cube measuring 20 cm per side. On a compatible phone, tap **View in AR** and point at a flat surface in front of you.”
+
 ## Getting started
 
-1. Check `node --version` for Node.js 22 or later. Run `node .agents/skills/instafy-ar/scripts/ar.mjs --help` to check the installed folder.
-2. Build the sample with `node .agents/skills/instafy-ar/scripts/ar.mjs build .agents/skills/instafy-ar/examples/table.json ar-table.glb`. Choose an unused filename if the sample exists.
-3. Run `node .agents/skills/instafy-ar/scripts/ar.mjs inspect ar-table.glb` using the output filename. Expect size `[0.8,0.45,0.5]` metres and 400 triangles. If the check fails, report the error before continuing.
-4. Give the user the model path and explain how to open the GLB in **Files**, or use **Files → 3D & AR**. On a compatible phone, tap **View in AR** and follow the placement prompts. Use **Save copy** for an edited version. If AR is unavailable, use the 3D preview.
-5. Report whether the file check passed. Only report successful physical placement when the user confirms it.
+1. If the user has asked for a model, follow **Show a model from chat** and use that file as the setup check. Skip the remaining steps.
+2. For setup alone, check `node --version` for Node.js 22 or later. Run `node .agents/skills/instafy-ar/scripts/ar.mjs --help` to check the installed folder.
+3. Build the sample with `node .agents/skills/instafy-ar/scripts/ar.mjs build .agents/skills/instafy-ar/examples/table.json ar-table.glb`. Choose an unused filename if the sample exists.
+4. Run `node .agents/skills/instafy-ar/scripts/ar.mjs inspect ar-table.glb` using the output filename. Expect size `[0.8,0.45,0.5]` metres and 400 triangles. If the check fails, report the error before continuing.
+5. Report the check result and give the user the verified model path in inline backticks. Use **Save copy** to keep an edited version.
 
 ## Create and revise a scene
 

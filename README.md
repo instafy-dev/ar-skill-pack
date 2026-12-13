@@ -1,8 +1,10 @@
 # Instafy AR
 
-Create a real-size 3D mock-up in an Instafy space, then open it in **Files**. The `instafy-ar` skill turns dimensions into a small binary glTF model (`.glb`). It can also inspect a supported GLB or save a resized, rotated or repositioned copy.
+Ask in an Instafy chat, “Can you show me a 3D cube in front of me?”
 
-Try asking the agent to “Make a 90 cm wide, 40 cm deep, 1 m high display stand. Put a 20 cm diameter disc on top and save the scene for AR.” Keep the recipe and the exported GLB together so you can change individual parts later.
+The agent builds and checks a [blue cube](skills/instafy-ar/examples/cube.json), 20 cm on each side by default. It returns the file in chat as `cube.glb`. In newer Instafy builds, tap **View in AR** on a compatible phone and follow the prompts to place it on a surface in front of you. Tap the filename for a 3D preview without camera access.
+
+Try a follow-up like “Make it red and 30 cm wide” or a new scene like “Show me a 90 cm wide, 40 cm deep, 1 m high display stand with a 20 cm diameter disc on top.” The `instafy-ar` skill can also inspect, resize, rotate or reposition a supported binary glTF model (`.glb`). Keep the recipe for later changes to individual parts.
 
 ## Install in Instafy
 
@@ -12,15 +14,17 @@ Paste this line in the space's chat.
 /skills import https://github.com/instafy-dev/ar-skill-pack/tree/main/skills/instafy-ar --start
 ```
 
-Setup exports a small table and verifies its dimensions. Repeat the check with `/skills start instafy-ar`. The [installed skill](skills/instafy-ar/SKILL.md) contains the recipe format, limits and commands. No API keys, package installation or external service are required.
+Setup on its own exports a small table and verifies its dimensions. If you already asked for a model, the agent checks that model and skips the table. Repeat the setup check with `/skills start instafy-ar`. The [installed skill](skills/instafy-ar/SKILL.md) contains the recipe format, limits and commands. No API keys, package installation or external service are required.
 
-Open the generated GLB in **Files** or use **Files → 3D & AR** in an Instafy build with the viewer. On a compatible phone, tap **View in AR** and follow the placement prompts. Use **Save copy** to keep an edited model. Local USDZ and supported scan workflows require the iOS app. The skill itself works with files only.
+If the chat button is unavailable, open the generated GLB in **Files** or use **Files → 3D & AR** in an Instafy build with the viewer. Use **Save copy** to keep an edited model. Local USDZ and supported scan workflows require the iOS app. The skill itself works with files only.
 
 ## Run locally
 
 From the repository root with Node.js 22 or later, choose unused output filenames.
 
 ```sh
+node skills/instafy-ar/scripts/ar.mjs build skills/instafy-ar/examples/cube.json cube.glb
+node skills/instafy-ar/scripts/ar.mjs inspect cube.glb
 node skills/instafy-ar/scripts/ar.mjs build skills/instafy-ar/examples/table.json demo.glb
 node skills/instafy-ar/scripts/ar.mjs inspect demo.glb
 node skills/instafy-ar/scripts/ar.mjs transform demo.glb turn.glb --scale 1.2 --yaw 90 --move 0,0.2,0
