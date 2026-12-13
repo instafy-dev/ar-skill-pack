@@ -1,0 +1,10 @@
+{
+  "objects": [
+    {
+      "name": "Blue cube",
+      "shape": "box",
+      "size": [0.2, 0.2, 0.2],
+      "color": "#2563eb"
+    }
+  ]
+}
