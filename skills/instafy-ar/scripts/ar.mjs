@@ -1,0 +1,99 @@
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { build, pose } from './geometry.mjs';
+import { check, decode, encode, inspect, limit } from './glb.mjs';
+
+const usage = `node ar.mjs build scene.json model.glb
+node ar.mjs inspect model.glb
+node ar.mjs transform model.glb copy.glb [--scale 1.2] [--yaw 45] [--move 0,0.2,0]`;
+
+// Resolve parent directories first, then open a single filename in the checked directory.
+// The CLI runs synchronously in its own process. Neither input nor output may follow links.
+function localFile(path, extension, action) {
+  check(typeof path === 'string' && !/[\\:\x00-\x1f]/.test(path) && path.toLowerCase().endsWith(extension),
+    `Use a relative ${extension} file path with forward slashes.`);
+  const root = process.cwd();
+  const parts = path.split('/');
+  check(parts.every(p => p && p !== '..' && p.toLowerCase() !== '.git'), 'Use a file inside this workspace.');
+  const leaf = parts.pop();
+  let dir = root;
+  for (const part of parts) {
+    dir = join(dir, part);
+    check(lstatSync(dir).isDirectory(), 'Expected existing directories without symlinks.');
+  }
+  try {
+    process.chdir(dir);
+    check(relative(root, process.cwd()) === relative(root, dir), 'Directory changed while opening file.');
+    return action(leaf);
+  } finally {
+    process.chdir(root);
+  }
+}
+
+function read(path, extension, maxBytes) {
+  return localFile(path, extension, name => {
+    check(lstatSync(name).isFile(), 'Expected a regular file without symlinks.');
+    const fd = openSync(name, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const stat = fstatSync(fd);
+      check(stat.isFile() && stat.nlink === 1 && stat.size <= maxBytes,
+        `Expected a regular file without hard links, up to ${maxBytes} bytes.`);
+      const bytes = Buffer.alloc(stat.size);
+      for (let offset = 0; offset < stat.size;) {
+        const n = readSync(fd, bytes, offset, stat.size - offset);
+        check(n > 0, 'File changed during read.');
+        offset += n;
+      }
+      return bytes;
+    } finally {
+      closeSync(fd);
+    }
+  });
+}
+
+function transform(model, args) {
+  inspect(model);
+  const values = {};
+  check(args.length > 0 && args.length % 2 === 0, usage);
+  for (let i = 0; i < args.length; i += 2) {
+    const flag = args[i];
+    check(['--scale', '--yaw', '--move'].includes(flag) && !(flag in values), usage);
+    const numbers = args[i + 1].split(',').map(s => {
+      check(s.trim().length && Number.isFinite(Number(s)), 'Expected finite numbers.');
+      return Number(s);
+    });
+    check(numbers.length === (flag === '--move' ? 3 : 1), usage);
+    values[flag] = flag === '--move' ? numbers : numbers[0];
+  }
+  const { doc } = model;
+  const root = pose(values['--move'], values['--yaw'], values['--scale']);
+  root.children = doc.scenes[0].nodes;
+  doc.scenes[0].nodes = [doc.nodes.push(root) - 1];
+  return model;
+}
+
+function run([command, input, output, ...args]) {
+  if (command === '--help') return console.log(usage);
+  let bytes;
+  if (command === 'build' && input && output && !args.length) {
+    const recipe = new TextDecoder('utf-8', { fatal: true }).decode(read(input, '.json', 256 * 1024));
+    bytes = encode(build(JSON.parse(recipe)));
+  } else if (command === 'transform' && input && output) {
+    bytes = encode(transform(decode(read(input, '.glb', limit)), args));
+  } else if (command === 'inspect' && input && output === undefined) {
+    bytes = read(input, '.glb', limit);
+  } else {
+    throw new Error(usage);
+  }
+  const summary = inspect(decode(bytes));
+  if (output) localFile(output, '.glb', name => writeFileSync(name, bytes, { flag: 'wx', mode: 0o600 }));
+  console.log(JSON.stringify({ path: output || input, ...summary }));
+}
+
+try {
+  run(process.argv.slice(2));
+} catch (error) {
+  console.error(error.code === 'EEXIST' ? 'Choose a new output file. Existing files are never replaced.'
+    : error instanceof SyntaxError ? 'Invalid JSON in the input file.' : error.message);
+  process.exitCode = 1;
+}
