@@ -1,11 +1,11 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { build, pose } from './geometry.mjs';
+import { build, pose, recolor } from './geometry.mjs';
 import { check, decode, encode, inspect, limit } from './glb.mjs';
 
 const usage = `node ar.mjs build scene.json model.glb
 node ar.mjs inspect model.glb
-node ar.mjs transform model.glb copy.glb [--scale 1.2] [--yaw 45] [--move 0,0.2,0]`;
+node ar.mjs transform model.glb copy.glb [--color '#ff0000'] [--scale 1.2] [--yaw 45] [--move 0,0.2,0]`;
 
 // Resolve parent directories first, then open a single filename in the checked directory.
 // The CLI runs synchronously in its own process. Neither input nor output may follow links.
@@ -57,7 +57,11 @@ function transform(model, args) {
   check(args.length > 0 && args.length % 2 === 0, usage);
   for (let i = 0; i < args.length; i += 2) {
     const flag = args[i];
-    check(['--scale', '--yaw', '--move'].includes(flag) && !(flag in values), usage);
+    check(['--color', '--scale', '--yaw', '--move'].includes(flag) && !(flag in values), usage);
+    if (flag === '--color') {
+      values[flag] = args[i + 1];
+      continue;
+    }
     const numbers = args[i + 1].split(',').map(s => {
       check(s.trim().length && Number.isFinite(Number(s)), 'Expected finite numbers.');
       return Number(s);
@@ -66,9 +70,12 @@ function transform(model, args) {
     values[flag] = flag === '--move' ? numbers : numbers[0];
   }
   const { doc } = model;
-  const root = pose(values['--move'], values['--yaw'], values['--scale']);
-  root.children = doc.scenes[0].nodes;
-  doc.scenes[0].nodes = [doc.nodes.push(root) - 1];
+  if ('--color' in values) recolor(doc, values['--color']);
+  if ('--move' in values || '--yaw' in values || '--scale' in values) {
+    const root = pose(values['--move'], values['--yaw'], values['--scale']);
+    root.children = doc.scenes[0].nodes;
+    doc.scenes[0].nodes = [doc.nodes.push(root) - 1];
+  }
   return model;
 }
 

@@ -8,13 +8,65 @@ export function pose(at = [0, 0, 0], yaw = 0, scale = 1) {
   return { translation: at, rotation: [0, Math.sin(half), 0, Math.cos(half)], scale: [scale, scale, scale] };
 }
 
-function linearColor(hex = '#387aaf') {
+export function linearColor(hex = '#387aaf') {
   check(typeof hex === 'string' && /^#[\da-f]{6}$/i.test(hex), 'Use a six-digit hex color such as #387aaf.');
   const rgb = hex.slice(1).match(/../g).map(channel => {
     const s = parseInt(channel, 16) / 255;
     return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
   });
   return [...rgb, 1];
+}
+
+// inspect() has already checked the scene tree and mesh references. Only change
+// materials in use. Validate all of them before changing any shared material.
+export function recolor(doc, hex) {
+  const color = linearColor(hex);
+  const record = value => value && typeof value === 'object' && !Array.isArray(value);
+  const unit = n => Number.isFinite(n) && n >= 0 && n <= 1;
+  const textureError = 'Cannot recolor textured models. Use a solid, untextured GLB.';
+  check(doc.images === undefined && doc.textures === undefined, textureError);
+  check(doc.materials === undefined || Array.isArray(doc.materials), 'Invalid materials list.');
+  const materials = doc.materials ?? [];
+  const used = new Set(), implicit = [];
+  const meshes = new Set(doc.nodes.map(node => node.mesh));
+  for (const mesh of meshes) {
+    if (mesh === undefined) continue;
+    for (const primitive of doc.meshes[mesh].primitives) {
+      check(!Object.keys(primitive.attributes).some(key => key.startsWith('COLOR_')),
+        'Cannot recolor models with vertex colors.');
+      const id = primitive.material;
+      if (id === undefined) {
+        implicit.push(primitive);
+        continue;
+      }
+      check(Number.isInteger(id) && id >= 0 && id < materials.length && record(materials[id]),
+        'Invalid material reference.');
+      const material = materials[id];
+      if (used.has(material)) continue;
+      const { pbrMetallicRoughness: pbr = {}, alphaMode = 'OPAQUE', emissiveFactor = [0, 0, 0] } = material;
+      check(record(pbr) && (pbr.metallicFactor === undefined || unit(pbr.metallicFactor))
+        && (pbr.roughnessFactor === undefined || unit(pbr.roughnessFactor)), 'Invalid material properties.');
+      check(![material, pbr].some(item => Object.keys(item).some(key => key.endsWith('Texture'))), textureError);
+      check(Array.isArray(emissiveFactor) && emissiveFactor.length === 3 && emissiveFactor.every(n => n === 0),
+        'Cannot recolor emissive materials.');
+      const { baseColorFactor: base = [1, 1, 1, 1] } = pbr;
+      check(Array.isArray(base) && base.length === 4 && base.every(unit), 'Invalid base color.');
+      check(alphaMode === 'OPAQUE' && base[3] === 1, 'Recoloring requires opaque materials.');
+      used.add(material);
+    }
+  }
+  // glTF primitives without a material share the implicit default material.
+  if (implicit.length) {
+    const material = {};
+    doc.materials = materials;
+    const id = materials.push(material) - 1;
+    for (const primitive of implicit) primitive.material = id;
+    used.add(material);
+  }
+  for (const material of used) {
+    material.pbrMetallicRoughness ??= {};
+    material.pbrMetallicRoughness.baseColorFactor = color;
+  }
 }
 
 // Sweep a clockwise outline in XZ up the Y axis. Each face has its own normals.
