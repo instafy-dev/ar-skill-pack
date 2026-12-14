@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -10,6 +11,8 @@ const skill = '.agents/skills/instafy-ar';
 const example = skill + '/examples/table.json';
 const recipe = JSON.parse(readFileSync('skills/instafy-ar/examples/table.json'));
 const table = () => build(recipe);
+const blob = bytes => createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
+const part = (index, oid) => ['--node-index', String(index), '--expect-blob', oid, '--color', '#0000ff'];
 
 function workspace(t) {
   const cwd = mkdtempSync(join(process.cwd(), '.test-'));
@@ -87,6 +90,84 @@ test('a color-only edit of an earlier model preserves its exact scene, binary da
   assert.deepEqual(decode(readFileSync(file('color.glb'))), expected);
   assert.deepEqual(readFileSync(file('earlier.glb')), earlier);
   assert.deepEqual(readFileSync(file('current.glb')), current);
+});
+
+test('a selection colors only the original node, including after a pose change', t => {
+  const { file, ok } = workspace(t);
+  const summary = ok('build', example, 'table.glb');
+  const source = readFileSync(file('table.glb'));
+  const oid = 'fc899f74592b30bfecbd56ced3ac14f565aa182c';
+  assert.equal(blob(source), oid);
+  const result = ok('transform', 'table.glb', 'blue.glb', ...part(1, oid));
+  assert.deepEqual(result, { ...summary, path: 'blue.glb' });
+  const expected = decode(source);
+  // The pedestal and foot start the same color. Only the pedestal changes.
+  expected.doc.materials[1].pbrMetallicRoughness.baseColorFactor = [0, 0, 1, 1];
+  assert.deepEqual(decode(readFileSync(file('blue.glb'))), expected);
+  assert.deepEqual(readFileSync(file('table.glb')), source);
+
+  const moved = ok('transform', 'table.glb', 'posed.glb', '--yaw', '45', '--move', '1,0,0');
+  const model = decode(readFileSync(file('posed.glb')));
+  const { nodes } = model.doc;
+  [nodes[0], nodes[2]] = [nodes[2], nodes[0]];
+  nodes[3].children.reverse();
+  nodes[0].name = nodes[1].name;
+  const bytes = encode(model);
+  writeFileSync(file('reordered.glb'), bytes);
+  ok('transform', 'reordered.glb', 'selected.glb', ...part(0, blob(bytes)));
+  assert.deepEqual(ok('inspect', 'selected.glb'), { ...moved, path: 'selected.glb' });
+  model.doc.materials[2].pbrMetallicRoughness.baseColorFactor = [0, 0, 1, 1];
+  assert.deepEqual(decode(readFileSync(file('selected.glb'))), model);
+});
+
+test('part edits isolate shared meshes and materials, including multiple primitives and defaults', t => {
+  const { file, ok } = workspace(t);
+  for (const sharedMesh of [true, false]) {
+    const model = table();
+    const { nodes, meshes, materials } = model.doc;
+    if (sharedMesh) nodes[2].mesh = 1;
+    meshes[2].primitives[0].material = 1;
+    const { attributes } = meshes[1].primitives[0];
+    meshes[1].primitives.push({ attributes, material: 1 }, { attributes });
+    delete meshes[0].primitives[0].material;
+    const bytes = encode(model);
+    writeFileSync(file('shared.glb'), bytes);
+    const output = sharedMesh ? 'instanced.glb' : 'separate.glb';
+    ok('transform', 'shared.glb', output, ...part(1, blob(bytes)));
+    if (sharedMesh) nodes[1].mesh = meshes.push(structuredClone(meshes[1])) - 1;
+    const pbr = { ...materials[1].pbrMetallicRoughness, baseColorFactor: [0, 0, 1, 1] };
+    materials.push({ pbrMetallicRoughness: pbr }, { pbrMetallicRoughness: { baseColorFactor: [0, 0, 1, 1] } });
+    const selected = meshes[nodes[1].mesh].primitives;
+    selected[0].material = selected[1].material = 3;
+    selected[2].material = 4;
+    assert.deepEqual(decode(readFileSync(file(output))), model);
+  }
+});
+
+test('a missing, unsupported or stale selection never falls back to a whole-model edit', t => {
+  const { file, ok, fail } = workspace(t);
+  ok('build', example, 'table.glb');
+  ok('transform', 'table.glb', 'posed.glb', '--scale', '2');
+  const bytes = readFileSync(file('posed.glb'));
+  const oid = blob(bytes);
+  for (const args of [
+    ['--node-index', '1', '--color', '#0000ff'], ['--expect-blob', oid, '--color', '#0000ff'],
+    ['--node-index', '1', '--expect-blob', oid], [...part(1, oid), '--node-index', '2'],
+    [...part(1, oid), '--move', '1,0,0'], [...part(1, oid), '--yaw', '30'], [...part(1, oid), '--scale', '2'],
+    part(1, oid.slice(1)), part(1, 'z'.repeat(40)), ...['', '-1', '+1', '01', '1.0', '1e0', '0x1', 3, 4].map(i => part(i, oid)),
+  ]) {
+    fail('transform', 'posed.glb', 'out.glb', ...args);
+    assert.equal(existsSync(file('out.glb')), false);
+  }
+  const old = blob(readFileSync(file('table.glb')));
+  assert.match(fail('transform', 'posed.glb', 'out.glb', ...part(1, old)), /changed/);
+  assert.deepEqual(readFileSync(file('posed.glb')), bytes);
+  const model = decode(bytes);
+  model.doc.materials[1].alphaMode = 'BLEND';
+  const transparent = encode(model);
+  writeFileSync(file('transparent.glb'), transparent);
+  assert.match(fail('transform', 'transparent.glb', 'out.glb', ...part(1, blob(transparent))), /opaque/);
+  assert.equal(existsSync(file('out.glb')), false);
 });
 
 test('recoloring supports implicit materials, shared meshes and explicit geometry changes', t => {
