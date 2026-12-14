@@ -4,7 +4,7 @@ Ask in an Instafy chat, “Can you show me a 3D cube in front of me?”
 
 The agent builds and checks a [blue cube](skills/instafy-ar/examples/cube.json), 20 cm on each side by default. It returns the file in chat as `cube.glb`. In newer Instafy builds, tap **View in AR** on a compatible phone and follow the prompts to place it on a surface in front of you. Tap the filename for a 3D preview without camera access.
 
-Try a follow-up like “Make it red and 30 cm wide” or a new scene like “Show me a 90 cm wide, 40 cm deep, 1 m high display stand with a 20 cm diameter disc on top.” The `instafy-ar` skill can also inspect, resize, rotate or reposition a supported binary glTF model (`.glb`). Keep the recipe for later changes to individual parts.
+Try a follow-up like “Use the earlier shape and make it red” or a new scene like “Show me a 90 cm wide, 40 cm deep, 1 m high display stand with a 20 cm diameter disc on top.” The `instafy-ar` skill can inspect, recolor, resize, rotate or reposition a supported binary glTF model (`.glb`). Keep the recipe for later changes to individual parts.
 
 ## Install in Instafy
 
@@ -25,11 +25,14 @@ From the repository root with Node.js 22 or later, choose unused output filename
 ```sh
 node skills/instafy-ar/scripts/ar.mjs build skills/instafy-ar/examples/cube.json cube.glb
 node skills/instafy-ar/scripts/ar.mjs inspect cube.glb
+node skills/instafy-ar/scripts/ar.mjs transform cube.glb red.glb --color '#ff0000'
 node skills/instafy-ar/scripts/ar.mjs build skills/instafy-ar/examples/table.json demo.glb
 node skills/instafy-ar/scripts/ar.mjs inspect demo.glb
 node skills/instafy-ar/scripts/ar.mjs transform demo.glb turn.glb --scale 1.2 --yaw 90 --move 0,0.2,0
 npm test
 ```
+
+The red copy keeps the cube's original vertices, dimensions and placement. Use `--color '#RRGGBB'` for one solid sRGB color across all parts. Textures, vertex colors, transparency and emissive materials are unsupported for recoloring.
 
 The [sample table](skills/instafy-ar/examples/table.json) measures 0.8 × 0.45 × 0.5 metres in X, Y, Z order. The transformed copy measures 0.6 × 0.54 × 0.96 metres with its bottom 0.2 metres above the origin.
 

@@ -28,6 +28,7 @@ function workspace(t) {
     const { status, stderr } = run(args);
     assert.equal(status, 1, JSON.stringify(args));
     assert.ok(stderr.length > 0);
+    return stderr;
   }
   return { file, ok, fail };
 }
@@ -69,6 +70,66 @@ test('standalone installed folder builds, saves, inspects and transforms a metri
   assert.deepEqual(ok('inspect', 'new.glb'), edited);
   assert.deepEqual(readFileSync(file('My table.glb')), original);
   assert.deepEqual(decode(readFileSync(file('new.glb'))).bin, decode(original).bin);
+});
+
+test('a color-only edit of an earlier model preserves its exact scene, binary data and newer copy', t => {
+  const { file, ok } = workspace(t);
+  const summary = ok('build', example, 'earlier.glb');
+  ok('transform', 'earlier.glb', 'current.glb', '--scale', '1.25');
+  const earlier = readFileSync(file('earlier.glb')), current = readFileSync(file('current.glb'));
+  const result = ok('transform', 'earlier.glb', 'color.glb', '--color', '#Ff8008');
+  assert.deepEqual(result, { ...summary, path: 'color.glb' });
+  assert.deepEqual(ok('inspect', 'color.glb'), result);
+  const expected = decode(earlier);
+  for (const material of expected.doc.materials) {
+    material.pbrMetallicRoughness.baseColorFactor = [1, ((128 / 255 + 0.055) / 1.055) ** 2.4, 8 / 255 / 12.92, 1];
+  }
+  assert.deepEqual(decode(readFileSync(file('color.glb'))), expected);
+  assert.deepEqual(readFileSync(file('earlier.glb')), earlier);
+  assert.deepEqual(readFileSync(file('current.glb')), current);
+});
+
+test('recoloring supports implicit materials, shared meshes and explicit geometry changes', t => {
+  const { file, ok } = workspace(t);
+  const model = table();
+  delete model.doc.materials;
+  for (const mesh of model.doc.meshes) delete mesh.primitives[0].material;
+  model.doc.nodes[1].mesh = model.doc.nodes[0].mesh;
+  writeFileSync(file('plain.glb'), encode(model));
+  const result = ok('transform', 'plain.glb', 'red.glb', '--scale', '2', '--color', '#ff0000', '--move', '0,1,0');
+  assert.deepEqual(result.size, inspect(model).size.map(n => n * 2));
+  const { doc, bin } = decode(readFileSync(file('red.glb')));
+  assert.deepEqual(bin, model.bin);
+  assert.deepEqual(doc.materials, [{ pbrMetallicRoughness: { baseColorFactor: [1, 0, 0, 1] } }]);
+  for (const { mesh } of model.doc.nodes) assert.equal(doc.meshes[mesh].primitives[0].material, 0);
+});
+
+test('recoloring rejects ambiguous materials and invalid colors without writing a partial model', t => {
+  const { file, fail } = workspace(t);
+  for (const [change, error] of [
+    [d => d.images = [{ bufferView: 1, mimeType: 'image/png' }], /texture/],
+    [d => d.materials[1].pbrMetallicRoughness.baseColorTexture = { index: 0 }, /texture/],
+    [d => d.materials[1].normalTexture = { index: 0 }, /texture/],
+    [d => d.meshes[1].primitives[0].attributes.COLOR_0 = 0, /vertex colors/],
+    [d => d.materials[0].emissiveFactor = [1, 0, 0], /emissive/],
+    [d => d.materials[0].alphaMode = 'MASK', /opaque/],
+    [d => d.materials[0].alphaMode = 'BLEND', /opaque/],
+    [d => d.materials[0].pbrMetallicRoughness.baseColorFactor[3] = 0.5, /opaque/],
+    [d => d.materials[0].pbrMetallicRoughness.baseColorFactor = [1, 0], /base color/],
+    [d => d.materials[1].pbrMetallicRoughness = null, /material/],
+    [d => d.meshes[1].primitives[0].material = d.materials.length, /material/],
+  ]) {
+    const model = table();
+    change(model.doc);
+    writeFileSync(file('bad.glb'), encode(model));
+    assert.match(fail('transform', 'bad.glb', 'out.glb', '--color', '#ff0000'), error);
+    assert.equal(existsSync(file('out.glb')), false);
+  }
+  writeFileSync(file('ok.glb'), encode(table()));
+  for (const args of [[], ['red'], ['#abc'], ['#ff000080'], ['#gg0000'], ['#ff0000', '--color', '#0000ff']]) {
+    fail('transform', 'ok.glb', 'out.glb', '--color', ...args);
+    assert.equal(existsSync(file('out.glb')), false);
+  }
 });
 
 test('faces are outward, normals are unit length and colors use linear RGB', () => {

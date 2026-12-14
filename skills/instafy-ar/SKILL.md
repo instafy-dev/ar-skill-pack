@@ -1,6 +1,6 @@
 ---
 name: instafy-ar
-description: Show 3D objects in front of the user or in their room using augmented reality. Build simple metric scenes, inspect GLBs, annotate parts, move, rotate or resize a model and return a file the user can open from chat.
+description: Show 3D objects in front of the user or in their room using augmented reality. Build metric scenes, inspect GLBs, annotate parts, recolor, move, rotate or resize a model and return a file the user can open from chat.
 routing_keywords: augmented reality, view in AR, place in AR, in front of me, infront of me, in my room, 3D cube, 3D cylinder, 3D object, 3D model, 3D preview, view in 3D, GLB, glTF, USDZ, room layout, model scale
 ---
 
@@ -58,12 +58,65 @@ Save a UTF-8 recipe under a new relative workspace path such as `layout.json`. K
 ```sh
 node .agents/skills/instafy-ar/scripts/ar.mjs build layout.json layout.glb
 node .agents/skills/instafy-ar/scripts/ar.mjs inspect layout.glb
+node .agents/skills/instafy-ar/scripts/ar.mjs transform layout.glb red.glb --color '#ff0000'
 node .agents/skills/instafy-ar/scripts/ar.mjs transform layout.glb layout-v2.glb --scale 1.2 --yaw 45 --move 0,0.2,0
 ```
 
-Use one or more transform flags. Scaling is uniform about the model origin, followed by yaw about Y and a final X,Y,Z translation in metres. The new parent node preserves the original mesh data. A phone viewer may recenter the file for placement. These coordinates stay local to the model.
+For a whole-model color change, use `transform --color '#RRGGBB'` on the source GLB. This sets every part's base color from sRGB and preserves its geometry and placement. Use an opaque solid model without textures, vertex colors or emission. If the CLI refuses, explain why and ask for a suitable source.
+
+Combine flags when requested. Scaling is uniform about the model origin, followed by yaw about Y and a final X,Y,Z translation in metres. The new parent node preserves the original mesh data. A phone viewer may recenter the file for placement. These coordinates stay local to the model.
 
 For part edits or updated annotations, edit a copy of the JSON recipe and rebuild. For existing GLBs, inspect before transforming. Return the saved file path and check the reported axis-aligned bounds against the request. Rotating a model can change the size of its bounding box.
+
+## Use an earlier shape
+
+For “use the earlier shape and make it red”, work from the selected saved GLB. Preserve the current file, drafts and unrelated work. Never substitute the newest file, rebuild an approximation or apply live viewer adjustments unless requested.
+
+1. In a versioned workspace, verify the full revision in `instafy git rev-list --first-parent origin/main`. Use literal arguments with `instafy git --literal-pathspecs ls-tree -z <revision> -- <path>`. Match one regular file at that exact path and its full blob ID against the selection. If no version was selected, identify the requested distinct save from the path's first-parent history. Stop and ask if uncertain.
+2. Keep binary data out of chat and tool output. Use a byte buffer, verify the Git blob hash and write a fresh temporary GLB inside the workspace. The following example takes a verified blob ID, creates a separate red copy and removes only its own temporary file. Choose an unused output name.
+
+```sh
+node --input-type=module - <<'NODE'
+import { spawnSync, execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, readFileSync, writeFileSync, unlinkSync, rmdirSync } from 'node:fs'
+import { decode } from './.agents/skills/instafy-ar/scripts/glb.mjs'
+import { linearColor } from './.agents/skills/instafy-ar/scripts/geometry.mjs'
+const oid = 'REPLACE_WITH_VERIFIED_BLOB_ID'
+const hex = '#ff0000'
+const expected = linearColor(hex)
+if (!/^[0-9a-f]{40}$/.test(oid)) throw Error('Expected a verified blob ID')
+const git = spawnSync('instafy', ['git', 'cat-file', 'blob', oid], { maxBuffer: 12 * 1024 * 1024 })
+if (git.error || git.status !== 0) throw Error('Could not read the selected GLB')
+const bytes = git.stdout
+const hash = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex')
+if (hash !== oid) throw Error('Selected blob mismatch')
+const dir = mkdtempSync('.ar-source-')
+const input = dir + '/earlier.glb'
+const output = 'red.glb'
+const ar = (...args) => execFileSync(process.execPath, ['.agents/skills/instafy-ar/scripts/ar.mjs', ...args], { stdio: 'inherit' })
+writeFileSync(input, bytes, { flag: 'wx', mode: 0o600 })
+try {
+  ar('inspect', input)
+  ar('transform', input, output, '--color', hex)
+  ar('inspect', output)
+  const { doc, bin } = decode(readFileSync(output))
+  if (!bin.equals(decode(bytes).bin)) throw Error('Geometry bytes changed')
+  for (const { mesh } of doc.nodes) {
+    if (mesh === undefined) continue
+    for (const { material } of doc.meshes[mesh].primitives) {
+      const color = doc.materials[material].pbrMetallicRoughness.baseColorFactor
+      if (JSON.stringify(color) !== JSON.stringify(expected)) throw Error('Unexpected base color')
+    }
+  }
+} finally {
+  unlinkSync(input)
+  rmdirSync(dir)
+}
+NODE
+```
+
+3. Check that the size, bounds and triangle count match the earlier version. For other colors adjust `hex` and the output filename. Report the new copy's relative path.
 
 ## Supported inputs
 
