@@ -30,12 +30,15 @@ node skills/instafy-ar/scripts/ar.mjs inspect cube.glb
 node skills/instafy-ar/scripts/ar.mjs transform cube.glb red.glb --color '#ff0000'
 node skills/instafy-ar/scripts/ar.mjs build skills/instafy-ar/examples/table.json demo.glb
 node skills/instafy-ar/scripts/ar.mjs inspect demo.glb
+node skills/instafy-ar/scripts/ar.mjs inspect demo.glb --node-index 1 --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c
 node skills/instafy-ar/scripts/ar.mjs transform demo.glb blue-pedestal.glb --node-index 1 --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c --color '#0000ff'
 node skills/instafy-ar/scripts/ar.mjs transform demo.glb turn.glb --scale 1.2 --yaw 90 --move 0,0.2,0
 npm test
 ```
 
 The red copy keeps the cube's original vertices, dimensions and placement. Use `--color '#RRGGBB'` for one solid sRGB color across all parts. Textures, vertex colors, transparency and emissive materials are unsupported for recoloring.
+
+For the example table, plain inspection shows a note attached to the top. Inspecting with both selection flags identifies `Pedestal` at node 1. Part inspection and part edits return `selectedPart` in place of scene notes. The measurements still cover the whole model. Names are display text only. The saved model retains its original notes.
 
 The blue pedestal example uses the sample's exact Git blob ID and zero-based glTF `nodes[1]`. For a selected part, pass the index and full 40-digit blob ID from the same selection together. The command colors all primitives on that node's mesh, preserving descendants and other instances even if they share materials. Part edits cannot include pose changes. If either flag is missing in `--help`, update the skill before editing a selection.
 
