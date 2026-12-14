@@ -5,7 +5,7 @@ import { build, pose, recolor } from './geometry.mjs';
 import { check, decode, encode, inspect, limit } from './glb.mjs';
 
 const usage = `node ar.mjs build scene.json model.glb
-node ar.mjs inspect model.glb
+node ar.mjs inspect model.glb [--node-index <N> --expect-blob <40hex>]
 node ar.mjs transform model.glb copy.glb [--color '#ff0000'] [--scale 1.2] [--yaw 45] [--move 0,0.2,0]
 node ar.mjs transform model.glb copy.glb --node-index <N> --expect-blob <40hex> --color '#0000ff'`;
 
@@ -53,12 +53,13 @@ function read(path, extension, maxBytes) {
   });
 }
 
-function transform(bytes, args) {
+function options(bytes, args, inspecting) {
   const values = {};
-  check(args.length > 0 && args.length % 2 === 0, usage);
+  check((inspecting || args.length > 0) && args.length % 2 === 0, usage);
   for (let i = 0; i < args.length; i += 2) {
     const flag = args[i];
     check(!(flag in values), usage);
+    if (inspecting) check(flag === '--node-index' || flag === '--expect-blob', usage);
     if (['--color', '--node-index', '--expect-blob'].includes(flag)) {
       values[flag] = args[i + 1];
       continue;
@@ -73,7 +74,9 @@ function transform(bytes, args) {
   }
   let nodeIndex;
   if ('--node-index' in values || '--expect-blob' in values) {
-    check(args.length === 6 && '--node-index' in values && '--expect-blob' in values && '--color' in values,
+    check('--node-index' in values && '--expect-blob' in values,
+      'A part selection requires both --node-index and --expect-blob.');
+    check(inspecting || (args.length === 6 && '--color' in values),
       'A part edit requires exactly --node-index, --expect-blob and --color.');
     check(/^(0|[1-9]\d*)$/.test(values['--node-index']), 'Expected a zero-based glTF node index.');
     nodeIndex = Number(values['--node-index']);
@@ -82,6 +85,25 @@ function transform(bytes, args) {
     const oid = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
     check(oid === values['--expect-blob'].toLowerCase(), 'Selected model changed. Reopen it and select the part again.');
   }
+  return { values, nodeIndex };
+}
+
+// Match Studio's part selector. Only the original node index identifies the
+// part. A model's notes can describe a completely different node.
+function selectedPart(nodes, nodeIndex) {
+  check(Number.isSafeInteger(nodeIndex) && nodes[nodeIndex]?.mesh !== undefined,
+    'Select a glTF node with its own mesh in this model.');
+  function displayName(node, index) {
+    const name = typeof node.name === 'string' && node.name.trim().replace(/ +/g, ' ');
+    return name && name.length <= 48 && /\p{L}/u.test(name) && !/[a-z0-9_-]{20,}/i.test(name)
+      && /^[\p{L}\p{M}\p{N} _.,’'&()—–-]+$/u.test(name) ? name : 'Part ' + (index + 1);
+  }
+  const label = displayName(nodes[nodeIndex], nodeIndex);
+  const duplicate = nodes.some((node, i) => i !== nodeIndex && node.mesh !== undefined && displayName(node, i) === label);
+  return { nodeIndex, label: duplicate ? label + ' · ' + (nodeIndex + 1) : label };
+}
+
+function transform(bytes, { values, nodeIndex }) {
   const model = decode(bytes);
   inspect(model);
   const { doc } = model;
@@ -94,20 +116,26 @@ function transform(bytes, args) {
   return model;
 }
 
-function run([command, input, output, ...args]) {
+function run([command, input, ...args]) {
   if (command === '--help') return console.log(usage);
-  let bytes;
+  const output = command === 'inspect' ? undefined : args.shift();
+  let bytes, selection;
   if (command === 'build' && input && output && !args.length) {
     const recipe = new TextDecoder('utf-8', { fatal: true }).decode(read(input, '.json', 256 * 1024));
     bytes = encode(build(JSON.parse(recipe)));
-  } else if (command === 'transform' && input && output) {
-    bytes = encode(transform(read(input, '.glb', limit), args));
-  } else if (command === 'inspect' && input && output === undefined) {
+  } else if (input && (command === 'inspect' || (command === 'transform' && output))) {
     bytes = read(input, '.glb', limit);
+    selection = options(bytes, args, command === 'inspect');
+    if (output) bytes = encode(transform(bytes, selection));
   } else {
     throw new Error(usage);
   }
-  const summary = inspect(decode(bytes));
+  const model = decode(bytes);
+  const summary = inspect(model);
+  if (selection?.nodeIndex !== undefined) {
+    delete summary.notes;
+    summary.selectedPart = selectedPart(model.doc.nodes, selection.nodeIndex);
+  }
   if (output) localFile(output, '.glb', name => writeFileSync(name, bytes, { flag: 'wx', mode: 0o600 }));
   console.log(JSON.stringify({ path: output || input, ...summary }));
 }

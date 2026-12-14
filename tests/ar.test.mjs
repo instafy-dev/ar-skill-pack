@@ -12,7 +12,8 @@ const example = skill + '/examples/table.json';
 const recipe = JSON.parse(readFileSync('skills/instafy-ar/examples/table.json'));
 const table = () => build(recipe);
 const blob = bytes => createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
-const part = (index, oid) => ['--node-index', String(index), '--expect-blob', oid, '--color', '#0000ff'];
+const selection = (index, oid) => ['--node-index', String(index), '--expect-blob', oid];
+const part = (index, oid) => [...selection(index, oid), '--color', '#0000ff'];
 
 function workspace(t) {
   const cwd = mkdtempSync(join(process.cwd(), '.test-'));
@@ -92,6 +93,48 @@ test('a color-only edit of an earlier model preserves its exact scene, binary da
   assert.deepEqual(readFileSync(file('current.glb')), current);
 });
 
+test('part inspection names the pedestal even when the only note describes the top', t => {
+  const { file, ok, fail } = workspace(t);
+  const summary = ok('build', example, 'table.glb');
+  const source = readFileSync(file('table.glb'));
+  const oid = blob(source);
+  assert.equal(summary.notes[0].name, 'Top');
+  const { notes, ...bounds } = summary;
+  for (const [nodeIndex, label] of ['Top', 'Pedestal', 'Foot'].entries()) {
+    assert.deepEqual(ok('inspect', 'table.glb', ...selection(nodeIndex, oid)),
+      { ...bounds, selectedPart: { nodeIndex, label } });
+  }
+  assert.match(fail('inspect', 'table.glb', ...selection(1, '0'.repeat(40))), /changed/);
+  for (const args of [
+    ['--node-index', '1'], ['--expect-blob', oid], ['--color', '#123456'], ['--scale', '2'],
+    ['unused.glb'], part(1, oid), [...selection(1, oid), '--node-index', '1'],
+    ...['-1', '01', '1.0', '3', '9007199254740993'].map(index => selection(index, oid)),
+  ]) fail('inspect', 'table.glb', ...args);
+  assert.equal(existsSync(file('unused.glb')), false);
+  assert.deepEqual(readFileSync(file('table.glb')), source);
+});
+
+test('part inspection uses Studio labels, disambiguates mesh instances and omits unrelated data', t => {
+  const { file, ok, fail } = workspace(t);
+  const model = table();
+  const { nodes } = model.doc;
+  nodes[0].name = '  Front    leg  ';
+  nodes[1].name = 'Front leg';
+  nodes[1].mesh = nodes[0].mesh;
+  nodes[2].name = 'private/name\n';
+  nodes[2].extras = { note: 'private label' };
+  nodes.push({ children: [2, 1, 0], name: 'Front leg' });
+  model.doc.scenes[0].nodes = [3];
+  const bytes = encode(model);
+  writeFileSync(file('parts.glb'), bytes);
+  for (const [nodeIndex, label] of ['Front leg · 1', 'Front leg · 2', 'Part 3'].entries()) {
+    const report = ok('inspect', 'parts.glb', ...selection(nodeIndex, blob(bytes)));
+    assert.deepEqual(report.selectedPart, { nodeIndex, label });
+    assert(!JSON.stringify(report).includes('private'));
+  }
+  assert.match(fail('inspect', 'parts.glb', ...selection(3, blob(bytes))), /own mesh/);
+});
+
 test('a selection colors only the original node, including after a pose change', t => {
   const { file, ok } = workspace(t);
   const summary = ok('build', example, 'table.glb');
@@ -99,7 +142,9 @@ test('a selection colors only the original node, including after a pose change',
   const oid = 'fc899f74592b30bfecbd56ced3ac14f565aa182c';
   assert.equal(blob(source), oid);
   const result = ok('transform', 'table.glb', 'blue.glb', ...part(1, oid));
-  assert.deepEqual(result, { ...summary, path: 'blue.glb' });
+  const { notes, ...bounds } = summary;
+  assert.deepEqual(result, { ...bounds, path: 'blue.glb', selectedPart: { nodeIndex: 1, label: 'Pedestal' } });
+  assert.deepEqual(ok('inspect', 'blue.glb').notes, notes);
   const expected = decode(source);
   // The pedestal and foot start the same color. Only the pedestal changes.
   expected.doc.materials[1].pbrMetallicRoughness.baseColorFactor = [0, 0, 1, 1];
