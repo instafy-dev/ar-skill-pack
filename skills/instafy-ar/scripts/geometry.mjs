@@ -19,7 +19,7 @@ export function linearColor(hex = '#387aaf') {
 
 // inspect() has already checked the scene tree and mesh references. Only change
 // materials in use. Validate all of them before changing any shared material.
-export function recolor(doc, hex) {
+export function recolor(doc, hex, nodeIndex) {
   const color = linearColor(hex);
   const record = value => value && typeof value === 'object' && !Array.isArray(value);
   const unit = n => Number.isFinite(n) && n >= 0 && n <= 1;
@@ -27,18 +27,22 @@ export function recolor(doc, hex) {
   check(doc.images === undefined && doc.textures === undefined, textureError);
   check(doc.materials === undefined || Array.isArray(doc.materials), 'Invalid materials list.');
   const materials = doc.materials ?? [];
-  const used = new Set(), implicit = [];
+  const selected = doc.nodes[nodeIndex];
+  if (nodeIndex !== undefined) {
+    check(Number.isSafeInteger(nodeIndex) && selected?.mesh !== undefined,
+      'Select a glTF node with its own mesh in this model.');
+  }
+  const sharedMesh = selected && doc.nodes.some(node => node !== selected && node.mesh === selected.mesh);
+  const used = new Set(), sharedMaterials = new Set();
   const meshes = new Set(doc.nodes.map(node => node.mesh));
+  meshes.delete(undefined);
   for (const mesh of meshes) {
-    if (mesh === undefined) continue;
     for (const primitive of doc.meshes[mesh].primitives) {
       check(!Object.keys(primitive.attributes).some(key => key.startsWith('COLOR_')),
         'Cannot recolor models with vertex colors.');
       const id = primitive.material;
-      if (id === undefined) {
-        implicit.push(primitive);
-        continue;
-      }
+      if (id === undefined) continue;
+      if (selected && (sharedMesh || mesh !== selected.mesh)) sharedMaterials.add(id);
       check(Number.isInteger(id) && id >= 0 && id < materials.length && record(materials[id]),
         'Invalid material reference.');
       const material = materials[id];
@@ -55,17 +59,28 @@ export function recolor(doc, hex) {
       used.add(material);
     }
   }
-  // glTF primitives without a material share the implicit default material.
-  if (implicit.length) {
-    const material = {};
-    doc.materials = materials;
-    const id = materials.push(material) - 1;
-    for (const primitive of implicit) primitive.material = id;
-    used.add(material);
+  // Keep the original node index and all geometry accessors. Fork just the
+  // mesh and materials that other nodes would otherwise see change.
+  if (sharedMesh) {
+    selected.mesh = doc.meshes.push(structuredClone(doc.meshes[selected.mesh])) - 1;
   }
-  for (const material of used) {
-    material.pbrMetallicRoughness ??= {};
-    material.pbrMetallicRoughness.baseColorFactor = color;
+  const edited = new Map();
+  for (const mesh of selected ? [selected.mesh] : meshes) {
+    for (const primitive of doc.meshes[mesh].primitives) {
+      const id = primitive.material;
+      if (!edited.has(id)) {
+        // All primitives without a material share the implicit glTF default.
+        let next = id;
+        if (id === undefined || sharedMaterials.has(id)) {
+          doc.materials = materials;
+          next = materials.push(id === undefined ? {} : structuredClone(materials[id])) - 1;
+        }
+        materials[next].pbrMetallicRoughness ??= {};
+        materials[next].pbrMetallicRoughness.baseColorFactor = color;
+        edited.set(id, next);
+      }
+      primitive.material = edited.get(id);
+    }
   }
 }
 

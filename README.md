@@ -6,6 +6,8 @@ The agent builds and checks a [blue cube](skills/instafy-ar/examples/cube.json),
 
 Try a follow-up like “Use the earlier shape and make it red” or a new scene like “Show me a 90 cm wide, 40 cm deep, 1 m high display stand with a 20 cm diameter disc on top.” The `instafy-ar` skill can inspect, recolor, resize, rotate or reposition a supported binary glTF model (`.glb`). Keep the recipe for later changes to individual parts.
 
+On Instafy versions with part selection, select the table's pedestal in the 3D viewer and ask “Make this blue.” The skill saves a new copy with just the pedestal recolored. If the file changed since the selection, reopen it and select the part again.
+
 ## Install in Instafy
 
 Paste this line in the space's chat.
@@ -28,11 +30,14 @@ node skills/instafy-ar/scripts/ar.mjs inspect cube.glb
 node skills/instafy-ar/scripts/ar.mjs transform cube.glb red.glb --color '#ff0000'
 node skills/instafy-ar/scripts/ar.mjs build skills/instafy-ar/examples/table.json demo.glb
 node skills/instafy-ar/scripts/ar.mjs inspect demo.glb
+node skills/instafy-ar/scripts/ar.mjs transform demo.glb blue-pedestal.glb --node-index 1 --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c --color '#0000ff'
 node skills/instafy-ar/scripts/ar.mjs transform demo.glb turn.glb --scale 1.2 --yaw 90 --move 0,0.2,0
 npm test
 ```
 
 The red copy keeps the cube's original vertices, dimensions and placement. Use `--color '#RRGGBB'` for one solid sRGB color across all parts. Textures, vertex colors, transparency and emissive materials are unsupported for recoloring.
+
+The blue pedestal example uses the sample's exact Git blob ID and zero-based glTF `nodes[1]`. For a selected part, pass the index and full 40-digit blob ID from the same selection together. The command colors all primitives on that node's mesh, preserving descendants and other instances even if they share materials. Part edits cannot include pose changes. If either flag is missing in `--help`, update the skill before editing a selection.
 
 The [sample table](skills/instafy-ar/examples/table.json) measures 0.8 × 0.45 × 0.5 metres in X, Y, Z order. The transformed copy measures 0.6 × 0.54 × 0.96 metres with its bottom 0.2 metres above the origin.
 

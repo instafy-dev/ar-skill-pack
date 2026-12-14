@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { build, pose, recolor } from './geometry.mjs';
@@ -5,7 +6,8 @@ import { check, decode, encode, inspect, limit } from './glb.mjs';
 
 const usage = `node ar.mjs build scene.json model.glb
 node ar.mjs inspect model.glb
-node ar.mjs transform model.glb copy.glb [--color '#ff0000'] [--scale 1.2] [--yaw 45] [--move 0,0.2,0]`;
+node ar.mjs transform model.glb copy.glb [--color '#ff0000'] [--scale 1.2] [--yaw 45] [--move 0,0.2,0]
+node ar.mjs transform model.glb copy.glb --node-index <N> --expect-blob <40hex> --color '#0000ff'`;
 
 // Resolve parent directories first, then open a single filename in the checked directory.
 // The CLI runs synchronously in its own process. Neither input nor output may follow links.
@@ -51,17 +53,17 @@ function read(path, extension, maxBytes) {
   });
 }
 
-function transform(model, args) {
-  inspect(model);
+function transform(bytes, args) {
   const values = {};
   check(args.length > 0 && args.length % 2 === 0, usage);
   for (let i = 0; i < args.length; i += 2) {
     const flag = args[i];
-    check(['--color', '--scale', '--yaw', '--move'].includes(flag) && !(flag in values), usage);
-    if (flag === '--color') {
+    check(!(flag in values), usage);
+    if (['--color', '--node-index', '--expect-blob'].includes(flag)) {
       values[flag] = args[i + 1];
       continue;
     }
+    check(['--scale', '--yaw', '--move'].includes(flag), usage);
     const numbers = args[i + 1].split(',').map(s => {
       check(s.trim().length && Number.isFinite(Number(s)), 'Expected finite numbers.');
       return Number(s);
@@ -69,8 +71,21 @@ function transform(model, args) {
     check(numbers.length === (flag === '--move' ? 3 : 1), usage);
     values[flag] = flag === '--move' ? numbers : numbers[0];
   }
+  let nodeIndex;
+  if ('--node-index' in values || '--expect-blob' in values) {
+    check(args.length === 6 && '--node-index' in values && '--expect-blob' in values && '--color' in values,
+      'A part edit requires exactly --node-index, --expect-blob and --color.');
+    check(/^(0|[1-9]\d*)$/.test(values['--node-index']), 'Expected a zero-based glTF node index.');
+    nodeIndex = Number(values['--node-index']);
+    check(/^[0-9a-f]{40}$/i.test(values['--expect-blob']), 'Expected a full 40-digit Git blob ID.');
+    // Hash the same bytes we decode, including the Git object header.
+    const oid = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
+    check(oid === values['--expect-blob'].toLowerCase(), 'Selected model changed. Reopen it and select the part again.');
+  }
+  const model = decode(bytes);
+  inspect(model);
   const { doc } = model;
-  if ('--color' in values) recolor(doc, values['--color']);
+  if ('--color' in values) recolor(doc, values['--color'], nodeIndex);
   if ('--move' in values || '--yaw' in values || '--scale' in values) {
     const root = pose(values['--move'], values['--yaw'], values['--scale']);
     root.children = doc.scenes[0].nodes;
@@ -86,7 +101,7 @@ function run([command, input, output, ...args]) {
     const recipe = new TextDecoder('utf-8', { fatal: true }).decode(read(input, '.json', 256 * 1024));
     bytes = encode(build(JSON.parse(recipe)));
   } else if (command === 'transform' && input && output) {
-    bytes = encode(transform(decode(read(input, '.glb', limit)), args));
+    bytes = encode(transform(read(input, '.glb', limit), args));
   } else if (command === 'inspect' && input && output === undefined) {
     bytes = read(input, '.glb', limit);
   } else {
