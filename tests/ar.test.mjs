@@ -16,13 +16,15 @@ const blob = bytes => createHash('sha1').update('blob ' + bytes.length + '\0').u
 const selection = (index, oid) => ['--node-index', String(index), '--expect-blob', oid];
 const part = (index, oid) => [...selection(index, oid), '--color', '#0000ff'];
 
-function workspace(t) {
+function workspace(t, conversation = '') {
   const cwd = mkdtempSync(join(process.cwd(), '.test-'));
   t.after(() => rmSync(cwd, { recursive: true }));
   const file = path => join(cwd, path);
   cpSync('skills/instafy-ar', file(skill), { recursive: true });
   function run(args) {
-    return spawnSync(process.execPath, [skill + '/scripts/ar.mjs', ...args], { cwd, encoding: 'utf8' });
+    return spawnSync(process.execPath, [skill + '/scripts/ar.mjs', ...args], {
+      cwd, encoding: 'utf8', env: { ...process.env, INSTAFY_CONVERSATION_ID: conversation },
+    });
   }
   function ok(...args) {
     const { status, stderr, stdout } = run(args);
@@ -41,13 +43,14 @@ function workspace(t) {
 test('the installed CLI builds the same blue 20 cm cube for repeated chat previews', t => {
   const { file, ok } = workspace(t);
   const cube = skill + '/examples/cube.json';
-  const summary = ok('build', cube, 'cube.glb');
+  const { blob: oid, ...summary } = ok('build', cube, 'cube.glb');
+  const bytes = readFileSync(file('cube.glb'));
+  assert.equal(oid, blob(bytes));
   assert.deepEqual(summary, {
     path: 'cube.glb', unit: 'metre', size: [0.2, 0.2, 0.2],
     min: [-0.1, 0, -0.1], max: [0.1, 0.2, 0.1], triangles: 16, notes: [],
   });
   assert.deepEqual(ok('inspect', 'cube.glb'), summary);
-  const bytes = readFileSync(file('cube.glb'));
   const { doc } = decode(bytes);
   assert.equal(doc.nodes[0].name, 'Blue cube');
   const [red, green, blue] = doc.materials[0].pbrMetallicRoughness.baseColorFactor;
@@ -62,19 +65,20 @@ test('standalone installed folder builds, saves, inspects and transforms a metri
   assert.match(md, /^---\nname: instafy-ar\ndescription: .+\nrouting_keywords: .+\n---/);
   assert.match(md, /^## Getting started$/m);
   const result = ok('build', example, 'My table.glb');
+  const original = readFileSync(file('My table.glb'));
   assert.deepEqual(result, {
-    path: 'My table.glb', unit: 'metre', size: [0.8, 0.45, 0.5], min: [-0.4, 0, -0.25],
+    path: 'My table.glb', blob: blob(original), unit: 'metre', size: [0.8, 0.45, 0.5], min: [-0.4, 0, -0.25],
     max: [0.4, 0.45, 0.25], triangles: 400, notes: [{ name: 'Top', note: recipe.objects[0].note }],
   });
-  const original = readFileSync(file('My table.glb'));
-  assert.deepEqual(ok('inspect', 'My table.glb'), result);
+  assert.deepEqual(ok('inspect', 'My table.glb', '--whole-blob', result.blob), result);
   const edited = ok('transform', 'My table.glb', 'new.glb', '--yaw', '90', '--move', '0,0.2,0', '--scale', '1.2');
+  const copy = readFileSync(file('new.glb'));
   assert.deepEqual(edited, {
-    ...result, path: 'new.glb', size: [0.6, 0.54, 0.96], min: [-0.3, 0.2, -0.48], max: [0.3, 0.74, 0.48],
+    ...result, path: 'new.glb', blob: blob(copy), size: [0.6, 0.54, 0.96], min: [-0.3, 0.2, -0.48], max: [0.3, 0.74, 0.48],
   });
-  assert.deepEqual(ok('inspect', 'new.glb'), edited);
+  assert.deepEqual(ok('inspect', 'new.glb', '--whole-blob', edited.blob), edited);
   assert.deepEqual(readFileSync(file('My table.glb')), original);
-  assert.deepEqual(decode(readFileSync(file('new.glb'))).bin, decode(original).bin);
+  assert.deepEqual(decode(copy).bin, decode(original).bin);
 });
 
 test('a color-only edit of an earlier model preserves its exact scene, binary data and newer copy', t => {
@@ -83,13 +87,14 @@ test('a color-only edit of an earlier model preserves its exact scene, binary da
   ok('transform', 'earlier.glb', 'current.glb', '--scale', '1.25');
   const earlier = readFileSync(file('earlier.glb')), current = readFileSync(file('current.glb'));
   const result = ok('transform', 'earlier.glb', 'color.glb', '--color', '#Ff8008');
-  assert.deepEqual(result, { ...summary, path: 'color.glb' });
-  assert.deepEqual(ok('inspect', 'color.glb'), result);
+  const color = readFileSync(file('color.glb'));
+  assert.deepEqual(result, { ...summary, path: 'color.glb', blob: blob(color) });
+  assert.deepEqual(ok('inspect', 'color.glb', '--whole-blob', result.blob), result);
   const expected = decode(earlier);
   for (const material of expected.doc.materials) {
     material.pbrMetallicRoughness.baseColorFactor = [1, ((128 / 255 + 0.055) / 1.055) ** 2.4, 8 / 255 / 12.92, 1];
   }
-  assert.deepEqual(decode(readFileSync(file('color.glb'))), expected);
+  assert.deepEqual(decode(color), expected);
   assert.deepEqual(readFileSync(file('earlier.glb')), earlier);
   assert.deepEqual(readFileSync(file('current.glb')), current);
 });
@@ -143,13 +148,14 @@ test('a selection colors only the original node, including after a pose change',
   const oid = 'fc899f74592b30bfecbd56ced3ac14f565aa182c';
   assert.equal(blob(source), oid);
   const result = ok('transform', 'table.glb', 'blue.glb', ...part(1, oid));
+  const blue = readFileSync(file('blue.glb'));
   const { notes, ...bounds } = summary;
-  assert.deepEqual(result, { ...bounds, path: 'blue.glb', selectedPart: { nodeIndex: 1, label: 'Pedestal' } });
+  assert.deepEqual(result, { ...bounds, path: 'blue.glb', blob: blob(blue), selectedPart: { nodeIndex: 1, label: 'Pedestal' } });
   assert.deepEqual(ok('inspect', 'blue.glb').notes, notes);
   const expected = decode(source);
   // The pedestal and foot start the same color. Only the pedestal changes.
   expected.doc.materials[1].pbrMetallicRoughness.baseColorFactor = [0, 0, 1, 1];
-  assert.deepEqual(decode(readFileSync(file('blue.glb'))), expected);
+  assert.deepEqual(decode(blue), expected);
   assert.deepEqual(readFileSync(file('table.glb')), source);
 
   const moved = ok('transform', 'table.glb', 'posed.glb', '--yaw', '45', '--move', '1,0,0');
@@ -161,9 +167,128 @@ test('a selection colors only the original node, including after a pose change',
   const bytes = encode(model);
   writeFileSync(file('reordered.glb'), bytes);
   ok('transform', 'reordered.glb', 'selected.glb', ...part(0, blob(bytes)));
-  assert.deepEqual(ok('inspect', 'selected.glb'), { ...moved, path: 'selected.glb' });
+  const selected = readFileSync(file('selected.glb'));
+  assert.deepEqual(ok('inspect', 'selected.glb', '--whole-blob', blob(selected)),
+    { ...moved, path: 'selected.glb', blob: blob(selected) });
   model.doc.materials[2].pbrMetallicRoughness.baseColorFactor = [0, 0, 1, 1];
-  assert.deepEqual(decode(readFileSync(file('selected.glb'))), model);
+  assert.deepEqual(decode(selected), model);
+});
+
+test('a follow-up uses the returned copy and leaves the part selection on its source', t => {
+  const { file, ok, fail } = workspace(t);
+  const original = ok('build', example, 'table.glb');
+  const blue = ok('transform', original.path, 'blue.glb', ...part(1, original.blob));
+  const wide = ok('resize', blue.path, 'wide.glb', '--expect-blob', blue.blob, '--width-mm', '950');
+  assert.deepEqual(wide.size, [0.95, 0.45, 0.5]);
+  assert.ok(!('selectedPart' in wide));
+  assert.deepEqual(ok('inspect', wide.path, '--whole-blob', wide.blob), wide);
+  const larger = ok('transform', wide.path, 'larger.glb', '--whole-blob', wide.blob, '--scale', '2');
+  assert.deepEqual(larger.size, [1.9, 0.9, 1]);
+  assert.ok(!('selectedPart' in larger));
+  const { doc } = decode(readFileSync(file(larger.path)));
+  assert.deepEqual(doc.materials[1].pbrMetallicRoughness.baseColorFactor, [0, 0, 1, 1]);
+  const cut = ok('probe', larger.path, '--expect-blob', larger.blob, '--axis', 'y', '--at-mm', '250,5');
+  assert.deepEqual(cut.samples[0].hitsMm, [0, 60, 820, 900]);
+  for (const save of [original, blue, wide, larger]) assert.equal(blob(readFileSync(file(save.path))), save.blob);
+
+  // A new color at the same path has the same bounds but a different identity.
+  writeFileSync(file(blue.path), readFileSync(file(original.path)));
+  assert.deepEqual(ok('inspect', blue.path).size, blue.size);
+  assert.match(fail('inspect', blue.path, '--whole-blob', blue.blob), /changed/i);
+  assert.match(fail('transform', blue.path, 'stale.glb', '--scale', '2', '--whole-blob', blue.blob), /changed/i);
+  assert.ok(!existsSync(file('stale.glb')));
+  assert.equal(blob(readFileSync(file(blue.path))), original.blob);
+});
+
+test('whole-model checks reject incomplete, duplicate and mixed selections', t => {
+  const { file, ok, fail } = workspace(t);
+  const { blob: oid } = ok('build', example, 'table.glb');
+  const whole = ['--whole-blob', oid];
+  for (const args of [
+    ['--whole-blob'], ['--whole-blob', oid.slice(1)], ['--whole-blob', 'z'.repeat(40)],
+    [...whole, ...whole], [...whole, '--node-index', '1'], ['--expect-blob', oid, ...whole],
+    [...whole, ...selection(1, oid)],
+  ]) {
+    fail('inspect', 'table.glb', ...args);
+    fail('transform', 'table.glb', 'out.glb', ...args, '--color', '#123456');
+  }
+  fail('transform', 'table.glb', 'out.glb', ...whole);
+  assert.ok(!existsSync(file('out.glb')));
+  assert.equal(blob(readFileSync(file('table.glb'))), oid);
+});
+
+test('versioned copies replace the tag and reject a same-size replacement on every read', t => {
+  const { file, ok, fail } = workspace(t);
+  const source = ok('build', example, 'My table.glb', '--versioned');
+  const blue = ok('transform', source.path, source.path, '--versioned', ...part(1, source.blob));
+  const wide = ok('resize', blue.path, blue.path, '--width-mm', '950', '--versioned', '--expect-blob', blue.blob);
+  const red = ok('transform', wide.path, wide.path, '--color', '#ff0000', '--versioned');
+  for (const save of [source, blue, wide, red]) {
+    assert.equal(save.path, 'My table.ar-' + save.blob.slice(0, 16) + '.glb');
+    assert.equal(blob(readFileSync(file(save.path))), save.blob);
+    assert.ok(!('blob' in ok('inspect', save.path)));
+  }
+  assert.deepEqual(wide.size, red.size);
+  assert.notEqual(wide.blob, red.blob);
+  // Even the replacement's valid full ID cannot authorize edits via an old link.
+  writeFileSync(file(wide.path), readFileSync(file(red.path)));
+  const guard = ['--expect-blob', red.blob];
+  fail('inspect', wide.path);
+  fail('inspect', wide.path, '--whole-blob', red.blob);
+  fail('inspect', wide.path, ...selection(1, red.blob));
+  fail('probe', wide.path, ...guard, '--axis', 'y', '--at-mm', '0,0');
+  fail('resize', wide.path, 'out.glb', ...guard, '--width-mm', '800');
+  fail('transform', wide.path, 'out.glb', ...part(1, red.blob));
+  fail('transform', wide.path, 'out.glb', '--scale', '2');
+  assert.ok(!existsSync(file('out.glb')));
+  assert.equal(blob(readFileSync(file(wide.path))), red.blob);
+});
+
+test('chat edits use tagged paths even when the agent skips the naming flag', t => {
+  const { file, ok, fail } = workspace(t, 'conversation');
+  const source = ok('build', example, 'source.glb');
+  assert.equal(source.path, 'source.glb');
+  const blue = ok('transform', source.path, 'blue.glb', ...part(1, source.blob));
+  const wide = ok('resize', blue.path, 'wide.glb', '--width-mm', '950', '--expect-blob', blue.blob);
+  const turned = ok('transform', wide.path, 'turn.glb', '--yaw', '20', '--whole-blob', wide.blob);
+  for (const [name, save] of [['blue', blue], ['wide', wide], ['turn', turned]]) {
+    assert.equal(save.path, name + '.ar-' + save.blob.slice(0, 16) + '.glb');
+    assert.ok(!existsSync(file(name + '.glb')));
+    assert.equal(ok('inspect', save.path, '--whole-blob', save.blob).blob, save.blob);
+  }
+  const exact = ok('transform', wide.path, 'export.glb', '--exact-name', '--color', '#00ff00');
+  assert.equal(exact.path, 'export.glb');
+  writeFileSync(file(wide.path), readFileSync(file(exact.path)));
+  assert.match(fail('transform', wide.path, 'bad.glb', '--exact-name', '--whole-blob', exact.blob, '--yaw', '20'),
+    /linked copy changed/i);
+  assert.ok(!existsSync(file('bad.glb')));
+  fail('transform', blue.path, 'fail.glb', '--versioned', '--scale', '2', '--exact-name');
+  fail('inspect', blue.path, '--exact-name');
+  fail('resize', blue.path, 'fail.glb', '--exact-name', '--exact-name', '--width-mm', '950', '--expect-blob', blue.blob);
+});
+
+test('chat examples use versioned edits and verify the returned historical copy', t => {
+  const { file } = workspace(t);
+  const md = readFileSync(file(skill + '/SKILL.md'), 'utf8');
+  const edits = md.split('\n').filter(line => /scripts\/ar\.mjs (transform|resize) /.test(line));
+  assert.ok(edits.length >= 4);
+  for (const line of edits) assert.ok(line.includes(' --versioned '), line);
+  assert.match(md, /const \{ path, blob \} = ar\('transform', input, 'red.glb', '--versioned'/);
+  assert.ok(md.includes("ar('inspect', path, '--whole-blob', blob)"));
+});
+
+test('version tags require one write flag or a path matching the result', t => {
+  const { file, ok, fail } = workspace(t);
+  const { blob: oid } = ok('build', example, 'table.glb');
+  const stale = 'bad.ar-' + oid.slice(0, 16) + '.glb';
+  fail('transform', 'table.glb', stale, '--scale', '2');
+  assert.ok(!existsSync(file(stale)));
+  fail('inspect', 'table.glb', '--versioned');
+  fail('probe', 'table.glb', '--expect-blob', oid, '--axis', 'y', '--at-mm', '0,0', '--versioned');
+  fail('build', example, 'bad.glb', '--versioned', '--versioned');
+  fail('transform', 'table.glb', 'bad.glb', '--versioned', '--scale', '2', '--versioned');
+  fail('transform', 'table.glb', 'bad.glb', '--versioned');
+  assert.ok(!existsSync(file('bad.glb')));
 });
 
 test('part edits isolate shared meshes and materials, including multiple primitives and defaults', t => {
@@ -293,11 +418,11 @@ test('resize uses the saved world axes and keeps the base, centre, meshes and pa
   const turned = ok('inspect', 'turned.glb');
   assert.deepEqual(turned.size, [0.5, 0.45, 0.8]);
   const wide = ok('resize', 'turned.glb', 'wide.glb', '--expect-blob', blob(bytes), '--width-mm', '650.5');
+  const result = readFileSync(file('wide.glb'));
   assert.deepEqual(wide, {
-    ...turned, path: 'wide.glb', size: [0.6505, 0.45, 0.8],
+    ...turned, path: 'wide.glb', blob: blob(result), size: [0.6505, 0.45, 0.8],
     min: [0.67475, 0.2, -2.4], max: [1.32525, 0.65, -1.6],
   });
-  const result = readFileSync(file('wide.glb'));
   const { doc, bin } = decode(result);
   assert.deepEqual(bin, before.bin);
   const root = doc.nodes.pop();

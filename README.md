@@ -10,6 +10,8 @@ On Instafy versions with part selection, select the table's pedestal in the 3D v
 
 For an existing scan, try “Make the whole arch 120 mm wide. Keep its height and depth.” The skill can stretch one or more axes while preserving the original file. This also stretches openings and walls along those axes. Use proportional scaling when the shape should stay the same.
 
+You can leave a returned link unopened and ask “Make the copy you just made 95 cm wide.” Every write reports the new file’s `path` and `blob` (full Git blob ID). Carry the pair forward to check that exact version. A selected part on the original stays with that version. Tap a part again to target it on the copy.
+
 ## Install in Instafy
 
 Paste this line in the space's chat.
@@ -31,7 +33,7 @@ node skills/instafy-ar/scripts/ar.mjs build skills/instafy-ar/examples/cube.json
 node skills/instafy-ar/scripts/ar.mjs inspect cube.glb
 node skills/instafy-ar/scripts/ar.mjs transform cube.glb red.glb --color '#ff0000'
 node skills/instafy-ar/scripts/ar.mjs build skills/instafy-ar/examples/table.json demo.glb
-node skills/instafy-ar/scripts/ar.mjs inspect demo.glb
+node skills/instafy-ar/scripts/ar.mjs inspect demo.glb --whole-blob fc899f74592b30bfecbd56ced3ac14f565aa182c
 node skills/instafy-ar/scripts/ar.mjs inspect demo.glb --node-index 1 --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c
 node skills/instafy-ar/scripts/ar.mjs transform demo.glb blue-pedestal.glb --node-index 1 --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c --color '#0000ff'
 node skills/instafy-ar/scripts/ar.mjs probe demo.glb --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c --axis y --at-mm 150,5 --at-mm 300,10
@@ -49,6 +51,12 @@ The blue pedestal example uses the sample's exact Git blob ID and zero-based glT
 The [sample table](skills/instafy-ar/examples/table.json) measures 0.8 × 0.45 × 0.5 metres in X, Y, Z order. The transformed copy measures 0.6 × 0.54 × 0.96 metres with its bottom 0.2 metres above the origin.
 
 Try “How much clearance is there above the table’s foot?” The read-only `probe` command samples the saved mesh along an axis. The first line in this example crosses the foot and top, with a 380 mm gap between them. The second misses the foot. Confirm the scale of a scan before using measurements for fit. See [measurement limits](skills/instafy-ar/SKILL.md#measure-an-opening-or-recess).
+
+For follow-ups, add `--versioned` to a write. For example, `node skills/instafy-ar/scripts/ar.mjs transform demo.glb red.glb --versioned --color '#ff0000'` returns the actual new filename with a suffix like `.ar-1234567890abcdef.glb`. The 16 hexadecimal digits come from the output blob ID. Use the returned path in links. If different bytes later replace that file, even plain inspection refuses the mismatch. The short tag helps catch accidental substitutions. It provides no access control or proof of authorship.
+
+In an Instafy chat (`INSTAFY_CONVERSATION_ID` set), `transform` and `resize` version the output by default. Standalone commands and `build` keep the requested name by default. Pass `--versioned` or `--exact-name` for predictable behavior in either environment. A plain name has no replacement check of its own. Keep the full output ID for the next edit. Plain `inspect` does not return an ID. A guarded inspection returns the ID it verified. The CLI reserves names ending in `.ar-<16 hex digits>.glb` for matching content, including existing files that happen to use this pattern.
+
+For whole-model transforms, pass `--whole-blob <id>` alongside the color, scale, rotation or translation flags. The check rejects a change to the input even if its dimensions stayed the same. Keep using both `--node-index` and `--expect-blob` for a selected part. For resize and probe, use `--expect-blob` alone with the requested dimensions or samples.
 
 The wider table measures 950 × 450 × 500 mm. Supply one or more of `--width-mm`, `--height-mm`, and `--depth-mm` with the full source blob ID. The command uses the saved model's axis-aligned bounds after existing rotations. Its bottom centre stays fixed. The original part indices and notes survive, though a note about an old size can become outdated.
 
