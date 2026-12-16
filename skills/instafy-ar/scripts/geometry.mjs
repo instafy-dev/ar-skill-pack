@@ -1,4 +1,4 @@
-import { check } from './glb.mjs';
+import { check, measure } from './glb.mjs';
 
 export function pose(at = [0, 0, 0], yaw = 0, scale = 1) {
   check(Array.isArray(at) && at.length === 3 && at.every(Number.isFinite), 'Expected x,y,z in metres.');
@@ -6,6 +6,30 @@ export function pose(at = [0, 0, 0], yaw = 0, scale = 1) {
   check(Number.isFinite(scale) && scale > 0, 'Scale must be positive.');
   const half = (yaw % 360) * Math.PI / 360;
   return { translation: at, rotation: [0, Math.sin(half), 0, Math.cos(half)], scale: [scale, scale, scale] };
+}
+
+// Resize the measured scene, including the poses of all its roots. A single
+// parent keeps a scan's adjacent surfaces together and preserves node IDs.
+export function resize(model, metres) {
+  const { min, max } = measure(model);
+  const spans = max.map((v, i) => v - min[i]);
+  // Rotating a flat mesh by a quarter turn can leave a tiny nonzero residue.
+  const tolerance = 8 * Number.EPSILON * Math.max(...spans);
+  const scale = spans.map((span, i) => {
+    if (metres[i] === undefined) return 1;
+    check(span > tolerance, 'Cannot resize a flat axis with zero extent.');
+    const factor = metres[i] / span;
+    check(Number.isFinite(Math.fround(factor)) && Math.fround(factor) > 0, 'Scale outside the model format range.');
+    return factor;
+  });
+  const translation = scale.map((factor, i) => {
+    const anchor = i === 1 ? min[i] : (min[i] + max[i]) / 2;
+    return anchor * (1 - factor);
+  });
+  const { doc } = model;
+  const root = { children: doc.scenes[0].nodes, scale, translation };
+  doc.scenes[0].nodes = [doc.nodes.push(root) - 1];
+  return model;
 }
 
 export function linearColor(hex = '#387aaf') {

@@ -283,7 +283,81 @@ test('faces are outward, normals are unit length and colors use linear RGB', () 
   }
 });
 
-test('bounds use indexed interleaved vertices and column-major node transforms', () => {
+test('resize uses the saved world axes and keeps the base, centre, meshes and part identity', t => {
+  const { file, ok, fail } = workspace(t);
+  ok('build', example, 'table.glb');
+  ok('transform', 'table.glb', 'turned.glb', '--yaw', '90', '--move', '1,0.2,-2');
+  const bytes = readFileSync(file('turned.glb'));
+  const before = decode(bytes);
+  const turned = ok('inspect', 'turned.glb');
+  assert.deepEqual(turned.size, [0.5, 0.45, 0.8]);
+  const wide = ok('resize', 'turned.glb', 'wide.glb', '--expect-blob', blob(bytes), '--width-mm', '650.5');
+  assert.deepEqual(wide, {
+    ...turned, path: 'wide.glb', size: [0.6505, 0.45, 0.8],
+    min: [0.67475, 0.2, -2.4], max: [1.32525, 0.65, -1.6],
+  });
+  const result = readFileSync(file('wide.glb'));
+  const { doc, bin } = decode(result);
+  assert.deepEqual(bin, before.bin);
+  const root = doc.nodes.pop();
+  assert.deepEqual(root.children, before.doc.scenes[0].nodes);
+  doc.scenes[0].nodes = root.children;
+  assert.deepEqual(doc, before.doc);
+  assert.deepEqual(readFileSync(file('turned.glb')), bytes);
+  assert.match(fail('transform', 'wide.glb', 'stale.glb', ...part(1, blob(bytes))), /changed/i);
+  const blue = ok('transform', 'wide.glb', 'blue.glb', ...part(1, blob(result)));
+  assert.deepEqual(blue.selectedPart, { nodeIndex: 1, label: 'Pedestal' });
+  assert.deepEqual(blue.size, wide.size);
+});
+
+test('resize keeps multiple roots together and sets any combination of metric dimensions', t => {
+  const { file, ok } = workspace(t);
+  ok('build', example, 'table.glb');
+  const bytes = readFileSync(file('table.glb'));
+  const copy = ok('resize', 'table.glb', 'low.glb', '--height-mm', '360', '--expect-blob', blob(bytes),
+    '--depth-mm', '402.25');
+  assert.deepEqual(copy.size, [0.8, 0.36, 0.40225]);
+  assert.deepEqual(copy.min, [-0.4, 0, -0.201125]);
+  assert.deepEqual(copy.max, [0.4, 0.36, 0.201125]);
+  const { doc } = decode(readFileSync(file('low.glb')));
+  assert.deepEqual(doc.nodes[doc.scenes[0].nodes[0]].children, decode(bytes).doc.scenes[0].nodes);
+  const second = ok('resize', 'low.glb', 'next.glb', '--expect-blob', blob(readFileSync(file('low.glb'))),
+    '--height-mm', '500', '--width-mm', '1000', '--depth-mm', '600');
+  assert.deepEqual(second.size, [1, 0.5, 0.6]);
+  assert.deepEqual(second.min, [-0.5, 0, -0.3]);
+});
+
+test('resize measures unrounded coordinates rather than scaling a rounded inspection summary', t => {
+  const { file, ok } = workspace(t);
+  const tiny = build({ objects: [{ shape: 'box', name: 'Shim', size: [0.00000124, 0.2, 0.1] }] });
+  const bytes = encode(tiny);
+  writeFileSync(file('tiny.glb'), bytes);
+  assert.equal(ok('inspect', 'tiny.glb').size[0], 0.0000012);
+  assert.equal(ok('resize', 'tiny.glb', 'wide.glb', '--expect-blob', blob(bytes), '--width-mm', '50').size[0], 0.05);
+});
+
+test('resize rejects changed bytes, part selection, missing or ambiguous dimensions and existing paths', t => {
+  const { file, ok, fail } = workspace(t);
+  ok('build', example, 'table.glb');
+  const bytes = readFileSync(file('table.glb'));
+  const guard = ['--expect-blob', blob(bytes)];
+  const width = ['--width-mm', '500'];
+  for (const flags of [
+    [], width, guard, [...selection(0, blob(bytes)), ...width], [...guard, ...guard, ...width], [...guard, ...width, ...width],
+    [...guard, ...width, '--scale', '1.2'], [...guard, '--yaw', '90'], [...guard, '--width', '1'],
+    ...['', '0', '-1', 'Infinity', 'NaN', '0.0001', '10000001', '2cm', '2,5', '0x10'].map(x => [...guard, '--height-mm', x]),
+  ]) {
+    fail('resize', 'table.glb', 'bad.glb', ...flags);
+    assert.ok(!existsSync(file('bad.glb')));
+  }
+  assert.match(fail('resize', 'table.glb', 'table.glb', ...guard, ...width), /never replaced/);
+  ok('transform', 'table.glb', 'new.glb', '--color', '#ff0000');
+  assert.match(fail('resize', 'new.glb', 'bad.glb', ...guard, ...width), /changed/i);
+  assert.ok(!existsSync(file('bad.glb')));
+  assert.deepEqual(readFileSync(file('table.glb')), bytes);
+});
+
+test('bounds use indexed interleaved vertices and column-major node transforms', t => {
   const bin = Buffer.alloc(68);
   [0,0,0,4, 1,0,0,4, 0,1,0,4, 100,100,100,4].forEach((n, i) => bin.writeFloatLE(n, 4*i));
   bin.set([0,1,2], 64);
@@ -301,6 +375,19 @@ test('bounds use indexed interleaved vertices and column-major node transforms',
   const report = () => inspect(decode(encode({ doc, bin })));
   assert.deepEqual(report().min, [3,4,5]);
   assert.deepEqual(report().max, [5,5,5]);
+  const { file, ok, fail } = workspace(t);
+  const input = encode({ doc, bin });
+  writeFileSync(file('flat.glb'), input);
+  const guard = ['--expect-blob', blob(input)];
+  const resized = ok('resize', 'flat.glb', 'flat-copy.glb', ...guard, '--width-mm', '500');
+  assert.deepEqual(resized.size, [0.5, 1, 0]);
+  assert.deepEqual(resized.min, [3.75, 4, 5]);
+  assert.match(fail('resize', 'flat.glb', 'oops.glb', ...guard, '--depth-mm', '9'), /flat|zero/i);
+  assert.ok(!existsSync(file('oops.glb')));
+  ok('transform', 'flat.glb', 'turned.glb', '--yaw', '90');
+  assert.match(fail('resize', 'turned.glb', 'oops.glb', '--expect-blob', blob(readFileSync(file('turned.glb'))),
+    '--width-mm', '50'), /flat|zero/i);
+  assert.ok(!existsSync(file('oops.glb')));
   bin[64] = 4;
   assert.throws(report, /index outside/);
 });
