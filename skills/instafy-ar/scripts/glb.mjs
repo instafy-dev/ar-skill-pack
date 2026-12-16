@@ -98,7 +98,7 @@ function stream(doc, id, index) {
   return { start: start + offset, stride, count: a.count };
 }
 
-export function inspect({ doc, bin }) {
+export function measure({ doc, bin }) {
   check(Array.isArray(doc.scenes) && doc.scenes.length === 1 && (doc.scene ?? 0) === 0 && !doc.animations && !doc.skins,
     'Only single-scene static models are supported.');
   check(Array.isArray(doc.nodes) && doc.nodes.length <= 2048, 'Expected up to 2048 nodes.');
@@ -146,6 +146,16 @@ export function inspect({ doc, bin }) {
   }
   visit(doc.scenes[0].nodes, matrix({}), 1);
   check(triangles && seen.size === doc.nodes.length, 'Empty geometry or unreachable nodes.');
+  return { min, max, triangles, notes };
+}
+
+export function inspect(model, targets) {
+  const { min, max, triangles, notes } = measure(model);
+  const span = max.map((v, i) => v - min[i]);
+  // Check requested dimensions before rounding for display. Large offsets
+  // can otherwise hide loss of precision in a transformed mesh.
+  if (targets) check(targets.every((v, i) => v === undefined || Math.abs(span[i] - v) <= v * 1e-8),
+    'Could not verify the requested size in the saved coordinate system.');
   const round = values => values.map(v => Number(v.toFixed(7)));
-  return { unit: 'metre', size: round(max.map((v, i) => v - min[i])), min: round(min), max: round(max), triangles, notes };
+  return { unit: 'metre', size: round(span), min: round(min), max: round(max), triangles, notes };
 }

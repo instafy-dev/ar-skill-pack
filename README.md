@@ -8,6 +8,8 @@ Try a follow-up like “Use the earlier shape and make it red” or a new scene 
 
 On Instafy versions with part selection, select the table's pedestal in the 3D viewer and ask “Make this blue.” The skill saves a new copy with just the pedestal recolored. If the file changed since the selection, reopen it and select the part again.
 
+For an existing scan, try “Make the whole arch 120 mm wide. Keep its height and depth.” The skill can stretch one or more axes while preserving the original file. This also stretches openings and walls along those axes. Use proportional scaling when the shape should stay the same.
+
 ## Install in Instafy
 
 Paste this line in the space's chat.
@@ -32,6 +34,7 @@ node skills/instafy-ar/scripts/ar.mjs build skills/instafy-ar/examples/table.jso
 node skills/instafy-ar/scripts/ar.mjs inspect demo.glb
 node skills/instafy-ar/scripts/ar.mjs inspect demo.glb --node-index 1 --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c
 node skills/instafy-ar/scripts/ar.mjs transform demo.glb blue-pedestal.glb --node-index 1 --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c --color '#0000ff'
+node skills/instafy-ar/scripts/ar.mjs resize demo.glb wider.glb --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c --width-mm 950
 node skills/instafy-ar/scripts/ar.mjs transform demo.glb turn.glb --scale 1.2 --yaw 90 --move 0,0.2,0
 npm test
 ```
@@ -43,6 +46,8 @@ For the example table, plain inspection shows a note attached to the top. Inspec
 The blue pedestal example uses the sample's exact Git blob ID and zero-based glTF `nodes[1]`. For a selected part, pass the index and full 40-digit blob ID from the same selection together. The command colors all primitives on that node's mesh, preserving descendants and other instances even if they share materials. Part edits cannot include pose changes. If either flag is missing in `--help`, update the skill before editing a selection.
 
 The [sample table](skills/instafy-ar/examples/table.json) measures 0.8 × 0.45 × 0.5 metres in X, Y, Z order. The transformed copy measures 0.6 × 0.54 × 0.96 metres with its bottom 0.2 metres above the origin.
+
+The wider table measures 950 × 450 × 500 mm. Supply one or more of `--width-mm`, `--height-mm`, and `--depth-mm` with the full source blob ID. The command uses the saved model's axis-aligned bounds after existing rotations. Its bottom centre stays fixed. The original part indices and notes survive, though a note about an old size can become outdated.
 
 Use local, self-contained, static triangle GLBs up to 12 MiB. The CLI reports axis-aligned bounds from vertex data and preserves part notes as metadata. It checks the supported geometry subset. Rendering, device placement, camera access and real-world scale need separate verification in the app on supported hardware.
 

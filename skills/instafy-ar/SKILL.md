@@ -68,6 +68,20 @@ Combine flags when requested. Scaling is uniform about the model origin, followe
 
 For changes to geometry or annotations in a recipe you created, edit a copy of the JSON recipe and rebuild. For existing GLBs, inspect before transforming. Return the saved file path and check the reported axis-aligned bounds against the request. Rotating a model can change the size of its bounding box.
 
+## Resize a saved model
+
+For “make the whole scan 120 mm wide and keep its height and depth”, inspect the saved GLB and run `resize` with its exact path, the full Git blob ID from the same reference and a new filename. These commands widen the sample table.
+
+```sh
+node .agents/skills/instafy-ar/scripts/ar.mjs resize ar-table.glb wider.glb --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c --width-mm 950
+node .agents/skills/instafy-ar/scripts/ar.mjs inspect wider.glb
+```
+
+- Set one or more of `--width-mm` (X), `--height-mm` (Y), `--depth-mm` (Z) in millimetres. Measure along the saved axes after existing transforms. Other dimensions and the bottom centre stay fixed. Report the resulting dimensions in the user's units. The example measures 950 × 450 × 500 mm.
+- This stretches the entire object, including openings and wall thicknesses along the chosen axes. To keep proportions, use uniform `transform --scale` instead. For a particular opening or part, use its matching recipe if available. When a surface is selected, clarify whether to resize the whole model unless the user said so explicitly. Never stretch a single scan surface.
+- Verify the full 40-digit Git blob ID against the reference. If it is unavailable or changed, ask the user to reopen the intended save. Never substitute a different ID. For an older save use the verified temporary source below. If unsaved adjustments affect the request, confirm which size and orientation to use.
+- Check `--help` if unsure which commands are installed. If `resize` is missing, explain that the skill needs updating. When returning a copy, use its new identity for subsequent edits. Reselect any part on that copy before a part edit.
+
 ## Recolor a selected part
 
 For “make this blue” with a part selected, use the selection's exact workspace GLB path, full Git blob ID and original zero-based glTF `nodes[]` index together. The index identifies the node in that file. Never infer it from a label, mesh ID, material, scene order or recipe position.

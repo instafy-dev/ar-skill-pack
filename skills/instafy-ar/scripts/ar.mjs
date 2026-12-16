@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { build, pose, recolor } from './geometry.mjs';
+import { build, pose, recolor, resize } from './geometry.mjs';
 import { check, decode, encode, inspect, limit } from './glb.mjs';
 
 const usage = `node ar.mjs build scene.json model.glb
 node ar.mjs inspect model.glb [--node-index <N> --expect-blob <40hex>]
+node ar.mjs resize model.glb copy.glb --expect-blob <40hex> [--width-mm 120] [--height-mm 80] [--depth-mm 20]
 node ar.mjs transform model.glb copy.glb [--color '#ff0000'] [--scale 1.2] [--yaw 45] [--move 0,0.2,0]
 node ar.mjs transform model.glb copy.glb --node-index <N> --expect-blob <40hex> --color '#0000ff'`;
 
@@ -53,6 +54,33 @@ function read(path, extension, maxBytes) {
   });
 }
 
+// Bind edits to the exact bytes that will be decoded, including the Git object header.
+function verifyBlob(bytes, expected, message) {
+  check(/^[0-9a-f]{40}$/i.test(expected), 'Expected a full 40-digit Git blob ID.');
+  const oid = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
+  check(oid === expected.toLowerCase(), message);
+}
+
+function dimensions(bytes, args) {
+  const axes = ['--width-mm', '--height-mm', '--depth-mm'];
+  const values = new Map();
+  check(args.length >= 4 && args.length % 2 === 0, usage);
+  for (let i = 0; i < args.length; i += 2) {
+    const key = args[i];
+    check(!values.has(key) && (key === '--expect-blob' || axes.includes(key)), usage);
+    values.set(key, args[i + 1]);
+  }
+  verifyBlob(bytes, values.get('--expect-blob'), 'Saved model changed. Reopen it before resizing.');
+  return axes.map(key => {
+    if (!values.has(key)) return undefined;
+    const text = values.get(key);
+    const mm = Number(text);
+    check(/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(text) && mm >= 0.001 && mm <= 10000000,
+      'Use decimal dimensions from 0.001 to 10000000 millimetres.');
+    return mm / 1000;
+  });
+}
+
 function options(bytes, args, inspecting) {
   const values = {};
   check((inspecting || args.length > 0) && args.length % 2 === 0, usage);
@@ -80,10 +108,7 @@ function options(bytes, args, inspecting) {
       'A part edit requires exactly --node-index, --expect-blob and --color.');
     check(/^(0|[1-9]\d*)$/.test(values['--node-index']), 'Expected a zero-based glTF node index.');
     nodeIndex = Number(values['--node-index']);
-    check(/^[0-9a-f]{40}$/i.test(values['--expect-blob']), 'Expected a full 40-digit Git blob ID.');
-    // Hash the same bytes we decode, including the Git object header.
-    const oid = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
-    check(oid === values['--expect-blob'].toLowerCase(), 'Selected model changed. Reopen it and select the part again.');
+    verifyBlob(bytes, values['--expect-blob'], 'Selected model changed. Reopen it and select the part again.');
   }
   return { values, nodeIndex };
 }
@@ -119,10 +144,14 @@ function transform(bytes, { values, nodeIndex }) {
 function run([command, input, ...args]) {
   if (command === '--help') return console.log(usage);
   const output = command === 'inspect' ? undefined : args.shift();
-  let bytes, selection;
+  let bytes, selection, targets;
   if (command === 'build' && input && output && !args.length) {
     const recipe = new TextDecoder('utf-8', { fatal: true }).decode(read(input, '.json', 256 * 1024));
     bytes = encode(build(JSON.parse(recipe)));
+  } else if (command === 'resize' && input && output) {
+    const original = read(input, '.glb', limit);
+    targets = dimensions(original, args);
+    bytes = encode(resize(decode(original), targets));
   } else if (input && (command === 'inspect' || (command === 'transform' && output))) {
     bytes = read(input, '.glb', limit);
     selection = options(bytes, args, command === 'inspect');
@@ -131,7 +160,7 @@ function run([command, input, ...args]) {
     throw new Error(usage);
   }
   const model = decode(bytes);
-  const summary = inspect(model);
+  const summary = inspect(model, targets);
   if (selection?.nodeIndex !== undefined) {
     delete summary.notes;
     summary.selectedPart = selectedPart(model.doc.nodes, selection.nodeIndex);
