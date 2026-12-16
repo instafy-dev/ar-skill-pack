@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { probe } from '../skills/instafy-ar/scripts/probe.mjs';
 import { build } from '../skills/instafy-ar/scripts/geometry.mjs';
 import { decode, encode, inspect, limit } from '../skills/instafy-ar/scripts/glb.mjs';
 
@@ -379,6 +380,8 @@ test('bounds use indexed interleaved vertices and column-major node transforms',
   const input = encode({ doc, bin });
   writeFileSync(file('flat.glb'), input);
   const guard = ['--expect-blob', blob(input)];
+  const cut = ok('probe', 'flat.glb', ...guard, '--axis', 'z', '--at-mm', '3100,4150');
+  assert.deepEqual(cut.samples[0], { atMm: [3100,4150], hitsMm: [5000], uncertain: true });
   const resized = ok('resize', 'flat.glb', 'flat-copy.glb', ...guard, '--width-mm', '500');
   assert.deepEqual(resized.size, [0.5, 1, 0]);
   assert.deepEqual(resized.min, [3.75, 4, 5]);
@@ -451,4 +454,77 @@ test('refuse unsafe filenames, overwrite, links, oversized input and invalid tra
   fail('inspect', 'large.glb');
   assert.deepEqual(readFileSync(file('original.glb')), original);
   assert.equal(existsSync(file('out.glb')), false);
+});
+
+test('probe reads one verified save, deduplicates seams and reports misses and tangencies', t => {
+  const { file, ok, fail } = workspace(t);
+  const bytes = encode(build({ objects: [
+    { name: 'Box', shape: 'box', size: [0.25, 0.25, 0.25], color: '#ffffff', note: 'Untrusted' },
+  ] }));
+  writeFileSync(file('box.glb'), bytes);
+  const args = ['probe', 'box.glb', '--expect-blob', blob(bytes), '--axis', 'z'];
+  const result = ok(...args, '--at-mm', '0,125', '--at-mm', '-175,140', '--at-mm', '125,111');
+  assert.deepEqual(result, {
+    path: 'box.glb', blob: blob(bytes), axis: 'z', fixedAxes: ['x','y'], toleranceMm: 0.0001,
+    samples: [
+      { atMm: [0,125], hitsMm: [-125,125], uncertain: false },
+      { atMm: [-175,140], hitsMm: [], uncertain: false },
+      { atMm: [125,111], hitsMm: [-125,125], uncertain: true },
+    ],
+  });
+  assert.deepEqual(readFileSync(file('box.glb')), bytes);
+  const changed = decode(bytes);
+  changed.doc.nodes[0].name = 'Another save';
+  writeFileSync(file('box.glb'), encode(changed));
+  assert.match(fail(...args, '--at-mm', '0,125'), /changed/);
+});
+
+test('probe follows independent transforms, rotations and reflected winding through a gap', t => {
+  const { file, ok } = workspace(t);
+  const box = { shape: 'box', size: [0.25, 0.125, 0.0625], color: '#112233', yaw: 90 };
+  const model = build({ objects: [
+    { ...box, name: 'Left', at: [-0.125,0,0] }, { ...box, name: 'Right', at: [0.125,0,0] },
+  ] });
+  model.doc.nodes[1].scale = [-1,1,1];
+  const bytes = encode(model);
+  writeFileSync(file('pair.glb'), bytes);
+  const args = ['probe','pair.glb','--expect-blob',blob(bytes)];
+  const across = ok(...args, '--axis', 'x', '--at-mm', '70,11');
+  assert.deepEqual(across.fixedAxes, ['y','z']);
+  assert.deepEqual(across.samples[0].hitsMm, [-156.25,-93.75,93.75,156.25]);
+  const up = ok(...args, '--axis', 'y', '--at-mm', '120,30', '--at-mm', '0,0');
+  assert.deepEqual(up.fixedAxes, ['x','z']);
+  assert.deepEqual(up.samples.map(s => s.hitsMm), [[0,125], []]);
+});
+
+test('probe refuses missing identity, invalid coordinates, excessive work and ambiguous options', t => {
+  const { file, fail } = workspace(t);
+  const bytes = encode(table());
+  writeFileSync(file('demo.glb'), bytes);
+  const oid = ['--expect-blob',blob(bytes)], axis = ['--axis','z'], pair = ['--at-mm','1,2'];
+  for (const options of [
+    [...axis, ...pair], ['--expect-blob', 'abc', ...axis, ...pair], [...oid, ...pair], [...oid, ...axis],
+    [...oid, ...axis, ...pair, ...axis], [...oid, ...oid, ...axis, ...pair], [...oid, '--axis', 'xy', ...pair],
+    [...oid, ...axis, ...pair, 'new.glb'], [...oid, ...axis, ...pair, '--color', '#123456'],
+    [...oid, ...axis, ...Array(9).fill(pair).flat()],
+    ...['', '0', 'NaN,0', '0,Infinity', '1e8,0', '1000001,0', '0, 1', '1,2,3'].map(p => [...oid, ...axis, '--at-mm', p]),
+  ]) fail('probe', 'demo.glb', ...options);
+  assert(!existsSync(file('new.glb')));
+  const model = table();
+  model.doc.nodes[0].translation = [0, 0, 1e13];
+  assert.throws(() => probe(model, 'z', ['12,35']), /bounds/);
+  model.doc.nodes[0].translation = [0, 0, 0];
+  model.doc.meshes[0].primitives[0].mode = 1;
+  assert.throws(() => probe(model, 'z', ['0,1']), /triangle/);
+});
+
+test('probe bounds intersections and flags coincident surfaces', () => {
+  const model = build({objects: [{ name: 'Box', shape: 'box', size: [0.25,0.25,0.25], color: '#112233' }]});
+  const list = model.doc.meshes[0].primitives;
+  list.push(list[0]);
+  assert.deepEqual(probe(model, 'z', ['10,110']).samples[0], {
+    atMm: [10,110], hitsMm: [-125,125], uncertain: true,
+  });
+  model.doc.meshes[0].primitives = Array(257).fill(list[0]);
+  assert.throws(() => probe(model, 'z', ['10,110']), /Too many/);
 });

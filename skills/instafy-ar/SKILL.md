@@ -1,6 +1,6 @@
 ---
 name: instafy-ar
-description: Show 3D objects in front of the user or in their room using augmented reality. Build metric scenes, inspect GLBs, annotate parts, recolor, move, rotate or resize a model and return a file the user can open from chat.
+description: Show 3D objects in front of the user or in their room using augmented reality. Build metric scenes, inspect GLBs, measure openings and recesses, annotate parts, recolor, move, rotate or resize a model and return a file the user can open from chat.
 routing_keywords: augmented reality, view in AR, place in AR, in front of me, infront of me, in my room, 3D cube, 3D cylinder, 3D object, 3D model, 3D preview, view in 3D, GLB, glTF, USDZ, room layout, model scale
 ---
 
@@ -67,6 +67,19 @@ For an explicit whole-model color change, use `transform --color '#RRGGBB'` on t
 Combine flags when requested. Scaling is uniform about the model origin, followed by yaw about Y and a final X,Y,Z translation in metres. The new parent node preserves the original mesh data. A phone viewer may recenter the file for placement. These coordinates stay local to the model.
 
 For changes to geometry or annotations in a recipe you created, edit a copy of the JSON recipe and rebuild. For existing GLBs, inspect before transforming. Return the saved file path and check the reported axis-aligned bounds against the request. Rotating a model can change the size of its bounding box.
+
+## Measure an opening or recess
+
+For “how much room is under the top?” or “is that groove still there?”, inspect the saved GLB and identify the relevant surfaces. Use `probe` with the full Git blob ID of that exact save. The command only reads the file. If the ID is missing or stale, reopen the intended save. Use the verified temporary source below for an earlier revision.
+
+```sh
+node .agents/skills/instafy-ar/scripts/ar.mjs probe ar-table.glb --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c --axis y --at-mm 150,5 --at-mm 300,10
+```
+
+- A line runs parallel to the chosen axis through two fixed coordinates in millimetres. Give Y,Z for X, X,Z for Y, or X,Y for Z. Use the saved axes after transforms. Supply one to eight pairs. Coordinates and model bounds must be within ±1,000,000 mm.
+- `hitsMm` lists surface coordinates from low to high. For the sample table the first line meets surfaces at 0, 30, 410 and 450 mm. The gap between the base and top there is 380 mm. The second line crosses only the tabletop. For a recess compare nearby points on the same side. Recheck coordinates after a move, rotation or resize.
+- State the location and report a local measurement. Check neighbouring lines. The command merges hits within 0.0001 mm and refuses more than 512 raw intersections per line. If `uncertain` is true, try a nearby line before answering. Edges, grazing hits, overlapping surfaces and open meshes can be ambiguous even with an even number of hits. A miss alone cannot establish a through-hole. If several surfaces could be meant, ask which one.
+- Avoid claims about solid material, fit or physical accuracy from samples alone. A scan needs a verified scale and independent measurements. Compare the same physical feature across aligned saves, accounting for any scale change.
 
 ## Resize a saved model
 
