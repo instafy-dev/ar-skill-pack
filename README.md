@@ -4,7 +4,7 @@ Ask in an Instafy chat, “Can you show me a 3D cube in front of me?”
 
 The agent builds and checks a [blue cube](skills/instafy-ar/examples/cube.json), 20 cm on each side by default. It returns the file in chat as `cube.glb`. In newer Instafy builds, tap **View in AR** on a compatible phone and follow the prompts to place it on a surface in front of you. Tap the filename for a 3D preview without camera access.
 
-Try a follow-up like “Use the earlier shape and make it red” or a new scene like “Show me a 90 cm wide, 40 cm deep, 1 m high display stand with a 20 cm diameter disc on top.” The `instafy-ar` skill can inspect, recolor, resize, rotate or reposition a supported binary glTF model (`.glb`). Keep the recipe for later changes to individual parts.
+Try a follow-up like “Use the earlier shape and make it red” or a new scene like “Show me a 90 cm wide, 40 cm deep, 1 m high display stand with a 20 cm diameter disc on top.” The `instafy-ar` skill can measure local gaps, inspect, recolor, resize, rotate or reposition a supported binary glTF model (`.glb`). Keep the recipe for later changes to individual parts.
 
 On Instafy versions with part selection, select the table's pedestal in the 3D viewer and ask “Make this blue.” The skill saves a new copy with just the pedestal recolored. If the file changed since the selection, reopen it and select the part again.
 
@@ -34,6 +34,7 @@ node skills/instafy-ar/scripts/ar.mjs build skills/instafy-ar/examples/table.jso
 node skills/instafy-ar/scripts/ar.mjs inspect demo.glb
 node skills/instafy-ar/scripts/ar.mjs inspect demo.glb --node-index 1 --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c
 node skills/instafy-ar/scripts/ar.mjs transform demo.glb blue-pedestal.glb --node-index 1 --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c --color '#0000ff'
+node skills/instafy-ar/scripts/ar.mjs probe demo.glb --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c --axis y --at-mm 150,5 --at-mm 300,10
 node skills/instafy-ar/scripts/ar.mjs resize demo.glb wider.glb --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c --width-mm 950
 node skills/instafy-ar/scripts/ar.mjs transform demo.glb turn.glb --scale 1.2 --yaw 90 --move 0,0.2,0
 npm test
@@ -46,6 +47,8 @@ For the example table, plain inspection shows a note attached to the top. Inspec
 The blue pedestal example uses the sample's exact Git blob ID and zero-based glTF `nodes[1]`. For a selected part, pass the index and full 40-digit blob ID from the same selection together. The command colors all primitives on that node's mesh, preserving descendants and other instances even if they share materials. Part edits cannot include pose changes. If either flag is missing in `--help`, update the skill before editing a selection.
 
 The [sample table](skills/instafy-ar/examples/table.json) measures 0.8 × 0.45 × 0.5 metres in X, Y, Z order. The transformed copy measures 0.6 × 0.54 × 0.96 metres with its bottom 0.2 metres above the origin.
+
+Try “How much clearance is there above the table’s foot?” The read-only `probe` command samples the saved mesh along an axis. The first line in this example crosses the foot and top, with a 380 mm gap between them. The second misses the foot. Confirm the scale of a scan before using measurements for fit. See [measurement limits](skills/instafy-ar/SKILL.md#measure-an-opening-or-recess).
 
 The wider table measures 950 × 450 × 500 mm. Supply one or more of `--width-mm`, `--height-mm`, and `--depth-mm` with the full source blob ID. The command uses the saved model's axis-aligned bounds after existing rotations. Its bottom centre stays fixed. The original part indices and notes survive, though a note about an old size can become outdated.
 

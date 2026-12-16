@@ -98,7 +98,9 @@ function stream(doc, id, index) {
   return { start: start + offset, stride, count: a.count };
 }
 
-export function measure({ doc, bin }) {
+// The optional visitor receives a reused XYZ buffer for one triangle at a time.
+export function measure({ doc, bin }, visitTriangle) {
+  const triangle = visitTriangle && new Float64Array(9);
   check(Array.isArray(doc.scenes) && doc.scenes.length === 1 && (doc.scene ?? 0) === 0 && !doc.animations && !doc.skins,
     'Only single-scene static models are supported.');
   check(Array.isArray(doc.nodes) && doc.nodes.length <= 2048, 'Expected up to 2048 nodes.');
@@ -122,7 +124,9 @@ export function measure({ doc, bin }) {
         check(Number.isFinite(Math.fround(d)), 'Invalid coordinate.');
         min[j] = Math.min(min[j], d);
         max[j] = Math.max(max[j], d);
+        if (triangle) triangle[3*(i%3)+j] = d;
       }
+      if (triangle && i%3 === 2) visitTriangle(triangle);
     }
   }
   function visit(ids, parent, depth) {

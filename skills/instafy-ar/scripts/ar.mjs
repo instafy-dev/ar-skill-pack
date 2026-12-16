@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { probe } from './probe.mjs';
 import { build, pose, recolor, resize } from './geometry.mjs';
 import { check, decode, encode, inspect, limit } from './glb.mjs';
 
 const usage = `node ar.mjs build scene.json model.glb
 node ar.mjs inspect model.glb [--node-index <N> --expect-blob <40hex>]
+node ar.mjs probe model.glb --expect-blob <40hex> --axis z --at-mm 10,20 [--at-mm 15,20]
 node ar.mjs resize model.glb copy.glb --expect-blob <40hex> [--width-mm 120] [--height-mm 80] [--depth-mm 20]
 node ar.mjs transform model.glb copy.glb [--color '#ff0000'] [--scale 1.2] [--yaw 45] [--move 0,0.2,0]
 node ar.mjs transform model.glb copy.glb --node-index <N> --expect-blob <40hex> --color '#0000ff'`;
@@ -54,7 +56,7 @@ function read(path, extension, maxBytes) {
   });
 }
 
-// Bind edits to the exact bytes that will be decoded, including the Git object header.
+// Bind operations to the exact bytes that will be decoded, including the Git object header.
 function verifyBlob(bytes, expected, message) {
   check(/^[0-9a-f]{40}$/i.test(expected), 'Expected a full 40-digit Git blob ID.');
   const oid = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
@@ -143,6 +145,22 @@ function transform(bytes, { values, nodeIndex }) {
 
 function run([command, input, ...args]) {
   if (command === '--help') return console.log(usage);
+  if (command === 'probe' && input) {
+    const points = [];
+    let expected, axis;
+    check(args.length % 2 === 0, usage);
+    for (let i = 0; i < args.length; i += 2) {
+      const key = args[i], value = args[i + 1];
+      if (key === '--at-mm') points.push(value);
+      else if (key === '--axis' && axis === undefined) axis = value;
+      else if (key === '--expect-blob' && expected === undefined) expected = value;
+      else throw new Error(usage);
+    }
+    const original = read(input, '.glb', limit);
+    verifyBlob(original, expected, 'Saved model changed. Reopen it before measuring.');
+    const result = probe(decode(original), axis, points);
+    return console.log(JSON.stringify({ path: input, blob: expected.toLowerCase(), ...result }));
+  }
   const output = command === 'inspect' ? undefined : args.shift();
   let bytes, selection, targets;
   if (command === 'build' && input && output && !args.length) {
