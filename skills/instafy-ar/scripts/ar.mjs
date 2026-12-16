@@ -5,12 +5,13 @@ import { probe } from './probe.mjs';
 import { build, pose, recolor, resize } from './geometry.mjs';
 import { check, decode, encode, inspect, limit } from './glb.mjs';
 
-const usage = `node ar.mjs build scene.json model.glb
-node ar.mjs inspect model.glb [--node-index <N> --expect-blob <40hex>]
+const usage = `node ar.mjs build scene.json model.glb [--versioned | --exact-name]
+node ar.mjs inspect model.glb [--whole-blob <40hex> | --node-index <N> --expect-blob <40hex>]
 node ar.mjs probe model.glb --expect-blob <40hex> --axis z --at-mm 10,20 [--at-mm 15,20]
-node ar.mjs resize model.glb copy.glb --expect-blob <40hex> [--width-mm 120] [--height-mm 80] [--depth-mm 20]
-node ar.mjs transform model.glb copy.glb [--color '#ff0000'] [--scale 1.2] [--yaw 45] [--move 0,0.2,0]
-node ar.mjs transform model.glb copy.glb --node-index <N> --expect-blob <40hex> --color '#0000ff'`;
+node ar.mjs resize model.glb copy.glb [--versioned | --exact-name] --expect-blob <40hex> [--width-mm 120] [--height-mm 80] [--depth-mm 20]
+node ar.mjs transform model.glb copy.glb [--versioned | --exact-name] [--whole-blob <40hex>] [--color '#ff0000'] [--scale 1.2] [--yaw 45] [--move 0,0.2,0]
+node ar.mjs transform model.glb copy.glb [--versioned | --exact-name] --node-index <N> --expect-blob <40hex> --color '#0000ff'
+In Instafy chats resize and transform return a versioned path by default. Use the returned path and blob.`;
 
 // Resolve parent directories first, then open a single filename in the checked directory.
 // The CLI runs synchronously in its own process. Neither input nor output may follow links.
@@ -49,6 +50,7 @@ function read(path, extension, maxBytes) {
         check(n > 0, 'File changed during read.');
         offset += n;
       }
+      if (extension === '.glb' && copyTag.test(path)) checkTag(path, blobId(bytes));
       return bytes;
     } finally {
       closeSync(fd);
@@ -57,10 +59,22 @@ function read(path, extension, maxBytes) {
 }
 
 // Bind operations to the exact bytes that will be decoded, including the Git object header.
+function blobId(bytes) {
+  return createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
+}
+
 function verifyBlob(bytes, expected, message) {
   check(/^[0-9a-f]{40}$/i.test(expected), 'Expected a full 40-digit Git blob ID.');
-  const oid = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
-  check(oid === expected.toLowerCase(), message);
+  check(blobId(bytes) === expected.toLowerCase(), message);
+}
+
+// Chat links can outlive a workspace save. Keep a short content check in the
+// filename so even a new inspection cannot silently adopt replacement bytes.
+const copyTag = /\.ar-([0-9a-f]{16})(?=\.glb$)/i;
+function checkTag(path, blob) {
+  const match = copyTag.exec(path);
+  if (match) check(blob.startsWith(match[1].toLowerCase()),
+    'The linked copy changed. Stop and ask which saved version to use.');
 }
 
 function dimensions(bytes, args) {
@@ -89,12 +103,11 @@ function options(bytes, args, inspecting) {
   for (let i = 0; i < args.length; i += 2) {
     const flag = args[i];
     check(!(flag in values), usage);
-    if (inspecting) check(flag === '--node-index' || flag === '--expect-blob', usage);
-    if (['--color', '--node-index', '--expect-blob'].includes(flag)) {
+    if (['--node-index', '--expect-blob', '--whole-blob'].includes(flag) || (!inspecting && flag === '--color')) {
       values[flag] = args[i + 1];
       continue;
     }
-    check(['--scale', '--yaw', '--move'].includes(flag), usage);
+    check(!inspecting && ['--scale', '--yaw', '--move'].includes(flag), usage);
     const numbers = args[i + 1].split(',').map(s => {
       check(s.trim().length && Number.isFinite(Number(s)), 'Expected finite numbers.');
       return Number(s);
@@ -103,7 +116,10 @@ function options(bytes, args, inspecting) {
     values[flag] = flag === '--move' ? numbers : numbers[0];
   }
   let nodeIndex;
-  if ('--node-index' in values || '--expect-blob' in values) {
+  if ('--whole-blob' in values) {
+    check(!('--node-index' in values || '--expect-blob' in values) && (inspecting || args.length > 2), usage);
+    verifyBlob(bytes, values['--whole-blob'], 'Saved model changed. Reopen the intended copy before continuing.');
+  } else if ('--node-index' in values || '--expect-blob' in values) {
     check('--node-index' in values && '--expect-blob' in values,
       'A part selection requires both --node-index and --expect-blob.');
     check(inspecting || (args.length === 6 && '--color' in values),
@@ -161,7 +177,16 @@ function run([command, input, ...args]) {
     const result = probe(decode(original), axis, points);
     return console.log(JSON.stringify({ path: input, blob: expected.toLowerCase(), ...result }));
   }
-  const output = command === 'inspect' ? undefined : args.shift();
+  let output = command === 'inspect' ? undefined : args.shift();
+  // Only edits in a conversation change the default. Keep builds and standalone
+  // scripts compatible with callers that read a fixed filename.
+  const naming = args.filter(arg => arg === '--versioned' || arg === '--exact-name');
+  if (naming.length) {
+    check(naming.length === 1 && output?.toLowerCase().endsWith('.glb'), usage);
+    args.splice(args.indexOf(naming[0]), 1);
+  }
+  const chatEdit = (command === 'resize' || command === 'transform') && process.env.INSTAFY_CONVERSATION_ID?.trim();
+  const versioned = naming.length ? naming[0] === '--versioned' : Boolean(chatEdit);
   let bytes, selection, targets;
   if (command === 'build' && input && output && !args.length) {
     const recipe = new TextDecoder('utf-8', { fatal: true }).decode(read(input, '.json', 256 * 1024));
@@ -183,8 +208,16 @@ function run([command, input, ...args]) {
     delete summary.notes;
     summary.selectedPart = selectedPart(model.doc.nodes, selection.nodeIndex);
   }
-  if (output) localFile(output, '.glb', name => writeFileSync(name, bytes, { flag: 'wx', mode: 0o600 }));
-  console.log(JSON.stringify({ path: output || input, ...summary }));
+  // A fresh inspection cannot establish which bytes an earlier chat promised.
+  // Only return a new identity for a successful write or an already verified read.
+  const verified = selection && (selection.nodeIndex !== undefined || '--whole-blob' in selection.values);
+  const blob = output || verified ? blobId(bytes) : undefined;
+  if (output) {
+    if (versioned) output = output.replace(copyTag, '').slice(0, -4) + '.ar-' + blob.slice(0, 16) + '.glb';
+    checkTag(output, blob);
+    localFile(output, '.glb', name => writeFileSync(name, bytes, { flag: 'wx', mode: 0o600 }));
+  }
+  console.log(JSON.stringify({ path: output || input, blob, ...summary }));
 }
 
 try {

@@ -8,6 +8,8 @@ routing_keywords: augmented reality, view in AR, place in AR, in front of me, in
 
 Run the bundled Node.js CLI from the space workspace root. It works offline and needs no credentials or packages. The phone handles camera permissions and placement. The CLI has no access to the camera, physical measurements or live AR sessions.
 
+**Use the returned `path` for every check and chat link.** In Instafy conversations, `transform` and `resize` add a version tag to the output filename by default. Pass `--versioned` explicitly when revising a model, including with `build`. Only use `--exact-name` if the user needs a particular filename. In that case the filename cannot protect the next edit against a replacement.
+
 ## Show a model from chat
 
 Treat “Can you show me a 3D cube in front of me?” as a request to create and show the model. Skip the setup demo. Run the commands yourself and return the verified file in this turn.
@@ -25,6 +27,15 @@ node .agents/skills/instafy-ar/scripts/ar.mjs inspect cube.glb
 ```
 
 Expect size `[0.2,0.2,0.2]` metres. A suitable reply is “Here’s `cube.glb`, a blue cube measuring 20 cm per side. On a compatible phone, tap **View in AR** and point at a flat surface in front of you.”
+
+## Continue with a copy
+
+A successful write reports the new `path` and `blob` (full Git blob ID). Keep the pair together for the next turn. `--versioned` gives a short, descriptive name such as `arch.ar-1234567890abcdef.glb` using the first 16 digits of the ID. Never invent, strip or shorten the returned filename. Keep the full ID internal. Plain inspection reports geometry only and cannot establish the previous version.
+
+- “Make the copy you just made wider” targets that specific output, even when its source is still open. Use the path and blob from the successful write together. The user can leave the link unopened. For “this” follow the current selection. If “it” could mean two different saves, ask which to use.
+- Check the intended copy with `inspect <path> --whole-blob <blob>`. Use that same ID for the edit. For a whole-model transform include `--whole-blob <blob>` with the requested action. For `resize` or `probe` use `--expect-blob <blob>`. Choose an unused path for each new file and check the result.
+- If the previous result is missing, the file changed or a check fails, stop and ask which save to use. Never substitute a new hash from an inspection or Git lookup, remove the tag, rename the input, rebuild a substitute, or retry without the check.
+- A part selection stays with its original version. To edit a part of a copy, ask for a fresh tap there. Use the paired part flags below. Never substitute a whole-model command for a part request.
 
 ## Getting started
 
@@ -58,8 +69,8 @@ Save a UTF-8 recipe under a new relative workspace path such as `layout.json`. K
 ```sh
 node .agents/skills/instafy-ar/scripts/ar.mjs build layout.json layout.glb
 node .agents/skills/instafy-ar/scripts/ar.mjs inspect layout.glb
-node .agents/skills/instafy-ar/scripts/ar.mjs transform layout.glb red.glb --color '#ff0000'
-node .agents/skills/instafy-ar/scripts/ar.mjs transform layout.glb layout-v2.glb --scale 1.2 --yaw 45 --move 0,0.2,0
+node .agents/skills/instafy-ar/scripts/ar.mjs transform layout.glb red.glb --versioned --color '#ff0000'
+node .agents/skills/instafy-ar/scripts/ar.mjs transform layout.glb layout-v2.glb --versioned --scale 1.2 --yaw 45 --move 0,0.2,0
 ```
 
 For an explicit whole-model color change, use `transform --color '#RRGGBB'` on the source GLB. This sets every part's base color from sRGB and preserves its geometry and placement. Use an opaque solid model without textures, vertex colors or emission. If the CLI refuses, explain why and ask for a suitable source.
@@ -86,8 +97,8 @@ node .agents/skills/instafy-ar/scripts/ar.mjs probe ar-table.glb --expect-blob f
 For “make the whole scan 120 mm wide and keep its height and depth”, inspect the saved GLB and run `resize` with its exact path, the full Git blob ID from the same reference and a new filename. These commands widen the sample table.
 
 ```sh
-node .agents/skills/instafy-ar/scripts/ar.mjs resize ar-table.glb wider.glb --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c --width-mm 950
-node .agents/skills/instafy-ar/scripts/ar.mjs inspect wider.glb
+node .agents/skills/instafy-ar/scripts/ar.mjs resize ar-table.glb wider.glb --versioned --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c --width-mm 950
+# Inspect the path returned by resize with --whole-blob and its returned blob ID.
 ```
 
 - Set one or more of `--width-mm` (X), `--height-mm` (Y), `--depth-mm` (Z) in millimetres. Measure along the saved axes after existing transforms. Other dimensions and the bottom centre stay fixed. Report the resulting dimensions in the user's units. The example measures 950 × 450 × 500 mm.
@@ -104,7 +115,7 @@ For “make this blue” with a part selected, use the selection's exact workspa
 
 ```sh
 node .agents/skills/instafy-ar/scripts/ar.mjs inspect ar-table.glb --node-index 1 --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c
-node .agents/skills/instafy-ar/scripts/ar.mjs transform ar-table.glb table-blue.glb --node-index 1 --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c --color '#0000ff'
+node .agents/skills/instafy-ar/scripts/ar.mjs transform ar-table.glb table-blue.glb --versioned --node-index 1 --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c --color '#0000ff'
 ```
 
 3. Check that both commands report the same selected part, whole-model bounds and triangle count. They omit scene notes from their reports. Verify that the copy preserves the notes and other parts. Return its relative path and describe the change using the verified label or “the selected part”. The operation changes every primitive of the selected node's own mesh. Other nodes, including children and instances sharing geometry or materials, keep their original colors. A node without a mesh, a single face, a texture, a translucent or emissive part, vertex colors and part-specific pose changes are unsupported. Explain any refusal and keep the original intact.
@@ -134,14 +145,14 @@ const hash = createHash('sha1').update('blob ' + bytes.length + '\0').update(byt
 if (hash !== oid) throw Error('Selected blob mismatch')
 const dir = mkdtempSync('.ar-source-')
 const input = dir + '/earlier.glb'
-const output = 'red.glb'
-const ar = (...args) => execFileSync(process.execPath, ['.agents/skills/instafy-ar/scripts/ar.mjs', ...args], { stdio: 'inherit' })
+const ar = (...args) => JSON.parse(execFileSync(process.execPath,
+  ['.agents/skills/instafy-ar/scripts/ar.mjs', ...args], { encoding: 'utf8' }))
 writeFileSync(input, bytes, { flag: 'wx', mode: 0o600 })
 try {
-  ar('inspect', input)
-  ar('transform', input, output, '--color', hex)
-  ar('inspect', output)
-  const { doc, bin } = decode(readFileSync(output))
+  const source = ar('inspect', input, '--whole-blob', oid)
+  const { path, blob } = ar('transform', input, 'red.glb', '--versioned', '--whole-blob', oid, '--color', hex)
+  const saved = ar('inspect', path, '--whole-blob', blob)
+  const { doc, bin } = decode(readFileSync(path))
   if (!bin.equals(decode(bytes).bin)) throw Error('Geometry bytes changed')
   for (const { mesh } of doc.nodes) {
     if (mesh === undefined) continue
@@ -150,6 +161,7 @@ try {
       if (JSON.stringify(color) !== JSON.stringify(expected)) throw Error('Unexpected base color')
     }
   }
+  console.log(JSON.stringify({ source, saved }))
 } finally {
   unlinkSync(input)
   rmdirSync(dir)
