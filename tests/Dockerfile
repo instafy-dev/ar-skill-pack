@@ -9,9 +9,6 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     python3 ca-certificates libstdc++6 && rm -rf /var/lib/apt/lists/* \
     && test -x /usr/bin/dpkg-deb && ! command -v blender
 
-# An empty volume inherits this directory's owner on first mount.
-ARG WORKER_UID=1000
-RUN test "$WORKER_UID" -gt 0 && install -d -m 700 -o "$WORKER_UID" /workspace/.cache /workspace/home
-USER ${WORKER_UID}:1000
-ENV HOME=/workspace/home
+# The test runner supplies a private project cache and the workspace owner's UID.
+USER 1000:1000
 WORKDIR /workspace/space
