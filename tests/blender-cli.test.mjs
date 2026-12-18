@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+
+test("importing the skill does not declare a setup job before the first Blender request", () => {
+  const guide = readFileSync(new URL("../skills/instafy-blender/SKILL.md", import.meta.url), "utf8");
+  // Instafy runs the Getting started section immediately on an import with --start.
+  assert.doesNotMatch(guide, /^## Getting started\s*$/im);
+  assert.match(guide, /blender\.mjs --project-cache build/);
+});
 
 test("the runtime can discover the Blender CLI without a tool or a working cache", (t) => {
   const skill = realpathSync(fileURLToPath(new URL("../skills/instafy-blender", import.meta.url)));
