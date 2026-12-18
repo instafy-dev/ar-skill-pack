@@ -80,6 +80,8 @@ The portable unit is [skills/instafy-ar](skills/instafy-ar). The test suite copi
 
 Run `node --test tests/blender-roundtrip.mjs` with local Blender, or run `tests/hosted.sh trixie` and `tests/hosted.sh noble` with Docker. The hosted checks use a clean worker followed by a network-disabled replacement. Run `python3 -B tests/blender_cache.py` for offline cache tests.
 
+To check an Instafy release, run the **Blender** workflow manually with the full `images.base.index` and `images.webdev.index` digest references from its `runtime-agent-multiarch-manifest.json`. Both images run on native ARM64 and x64 runners. The default `installed` check requires the image’s pinned skill to match this revision and uses its installed commands in a login shell. Before the plugin ships, choose `candidate` to mount the skill read-only for a compatibility check. Only `installed` verifies distribution. Neither test deploys anything or needs an account.
+
 To review a dependency refresh, run `scripts/blender-lock/generate.sh /tmp/blender-locks` on a Docker host that supports both architectures. Compare the output against the committed locks, check the Debian versions and file lists, then replace the reviewed JSON files. Keep the packages out of the repository. Run `node scripts/blender-manifest.mjs --write` after changing the skill and review the new tree hash.
 
 The AR skill and repository use the [MIT license](LICENSE) except for the [Blender skill](skills/instafy-blender/LICENSE), which uses AGPL-3.0-only and includes [Instafy’s tool client](https://github.com/instafy-dev/instafy/blob/main/docker/skill-tools/client.mjs). No Blender or Debian binaries are included.

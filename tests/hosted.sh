@@ -2,32 +2,58 @@
 # Two disposable Linux workers. Only saved files and the project cache survive.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-case "${1:-}" in
-  trixie|noble) distro=$1 ;;
-  *) echo "Usage: tests/hosted.sh trixie|noble" >&2; exit 2 ;;
+pack=/opt/instafy/skill-packs/instafy-blender
+mode=${1:-}
+case "$mode" in
+  trixie|noble)
+    image=$(docker build --quiet --build-arg DISTRO="$mode" - < tests/Dockerfile)
+    ;;
+  candidate|installed)
+    image=${2:-}
+    if [[ ! "$image" =~ ^ghcr\.io/instafy-dev/instafy-runtime-agent@sha256:[0-9a-f]{64}$ ]]; then
+      echo "Provide the immutable Instafy runtime image reference from the release manifest." >&2
+      exit 2
+    fi
+    echo "Testing $mode on $image"
+    docker pull --quiet "$image"
+    docker image inspect --format 'Worker {{.Os}}/{{.Architecture}} {{.Id}}' "$image"
+    ;;
+  *) echo "Usage: tests/hosted.sh trixie|noble or tests/hosted.sh candidate|installed IMAGE" >&2; exit 2 ;;
 esac
 
-image=$(docker build --quiet --build-arg DISTRO="$distro" --build-arg WORKER_UID="$(id -u)" - < tests/Dockerfile)
 tmp=$(mktemp -d)
-cache=
-cleanup() {
-  rm -rf "$tmp"
-  if [[ -n "$cache" ]]; then docker volume rm "$cache" >/dev/null; fi
-}
-trap cleanup EXIT
-cache=$(docker volume create)
-pack=/opt/instafy/skill-packs/instafy-blender
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/cache" "$tmp/first" "$tmp/second"
+runner=(docker run --rm --pull=never --cap-drop=ALL --security-opt=no-new-privileges
+  --user "$(id -u):$(id -g)" --workdir /workspace/space --memory 2g --cpus=2)
+if [[ "$mode" == installed ]]; then
+  # The shipping check must use the pack and login-shell commands baked into the image.
+  tree=$(python3 -c 'import json; print(json.load(open("skills/instafy-blender/.instafy-pack.json"))["tree_sha256"])')
+  "${runner[@]}" --network none --entrypoint node "$image" -e '
+    const { packs } = require("/opt/instafy/skill-packs/installed.json");
+    if (!packs.some(p => p.name === "instafy-blender" && p.pinned === true &&
+        p.tree_sha256 === process.argv[1])) throw Error("Expected pinned Blender skill missing");
+  ' "$tree"
+  command=(--entrypoint /bin/bash "$image" -lec '
+    test "$(command -v blend-scene)" = /usr/local/bin/blend-scene
+    test "$(command -v scene-edit)" = /usr/local/bin/scene-edit
+    blend-scene --help >/dev/null
+    scene-edit --help >/dev/null
+    exec blend-scene "$@"
+  ' bash)
+else
+  runner+=(--mount "type=bind,src=$PWD/skills/instafy-blender,dst=$pack,readonly")
+  command=(--entrypoint node "$image" "$pack/scripts/blender.mjs")
+fi
 worker() {
   local space=$1 network=$2
   shift 2
-  docker run --rm --network "$network" --cap-drop=ALL --security-opt=no-new-privileges \
-    --mount "type=bind,src=$PWD/skills/instafy-blender,dst=$pack,readonly" \
+  "${runner[@]}" --network "$network" \
     --mount "type=bind,src=$tmp/$space,dst=/workspace/space" \
-    --mount "type=volume,src=$cache,dst=/workspace/.cache" \
-    "$image" node "$pack/scripts/blender.mjs" "$@" >"$tmp/$space.json"
+    --mount "type=bind,src=$tmp/cache,dst=/workspace/.cache" \
+    "${command[@]}" "$@" >"$tmp/$space.json"
 }
 
-mkdir "$tmp/first" "$tmp/second"
 cp skills/instafy-blender/examples/radio.json "$tmp/first/"
 worker first bridge build radio.json radio
 cp "$tmp/first"/radio.{blend,glb,scene.json} "$tmp/second/"
@@ -49,6 +75,10 @@ def check(worker, stem, cache):
     provision = result.pop("provisioning")
     print(worker, result["blender"], provision)
     assert provision["scope"] == "project" and provision["cache"] == cache
+    if cache == "miss":
+        assert provision["packagesFetched"] > 0
+    else:
+        assert provision["packagesFetched"] == 0
     assert result == json.loads(Path(worker, stem + ".scene.json").read_bytes())
     assert len(result["parts"]) == 50
     for ext in ("blend", "glb"):

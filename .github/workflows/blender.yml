@@ -1,6 +1,21 @@
 name: Blender
 
 on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Base image index reference from the runtime-agent multiarch manifest
+        required: true
+        type: string
+      webdev:
+        description: Webdev image index reference from the same manifest
+        required: true
+        type: string
+      source:
+        description: Check the installed plugin or mount this revision as a candidate
+        type: choice
+        options: [installed, candidate]
+        default: installed
   pull_request:
     paths:
       - ".github/workflows/blender.yml"
@@ -36,4 +51,22 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: tests/hosted.sh ${{ matrix.distro }}
+      - name: Check minimal worker
+        if: github.event_name != 'workflow_dispatch'
+        run: tests/hosted.sh ${{ matrix.distro }}
+      - name: Check published Instafy worker
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          SOURCE: ${{ inputs.source }}
+          BASE: ${{ inputs.base }}
+          WEBDEV: ${{ inputs.webdev }}
+          DISTRO: ${{ matrix.distro }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE" != "$WEBDEV" ]]
+          [[ "$SOURCE" == installed || "$SOURCE" == candidate ]]
+          if [[ "$DISTRO" == trixie ]]; then
+            tests/hosted.sh "$SOURCE" "$BASE"
+          else
+            tests/hosted.sh "$SOURCE" "$WEBDEV"
+          fi
