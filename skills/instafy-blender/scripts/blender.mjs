@@ -337,11 +337,25 @@ async function main(args) {
     rmSync(folder, { recursive: true, force: true });
   }
 }
-main(process.argv.slice(2))
-  .then((r) => console.log(JSON.stringify(r, null, 2)))
-  .catch((e) => {
-    console.error(
-      JSON.stringify({ error: e.code === "ELOOP" ? "Choose a regular file, not a link." : e.message }),
-    );
-    process.exitCode = 1;
-  });
+const args = process.argv.slice(2);
+if (args.length === 1 && args[0] === "--pack-dir") {
+  console.log(pack);
+} else if (args.length === 1 && ["--help", "-h"].includes(args[0])) {
+  console.log([
+    "Instafy Blender — run from the workspace root with unused output names.",
+    "  blend-scene doctor",
+    "  blend-scene build RECIPE.json OUTPUT",
+    "  blend-scene revise SOURCE.blend EXPECTED_GIT_BLOB CHANGES.json OUTPUT",
+    "  scene-edit recolor-part PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX '#RRGGBB' OUTPUT",
+    "See SKILL.md and examples/ inside the directory printed by --pack-dir.",
+  ].join("\n"));
+} else {
+  main(args)
+    .then((r) => console.log(JSON.stringify(r, null, 2)))
+    .catch((e) => {
+      console.error(
+        JSON.stringify({ error: e.code === "ELOOP" ? "Choose a regular file, not a link." : e.message }),
+      );
+      process.exitCode = 1;
+    });
+}
