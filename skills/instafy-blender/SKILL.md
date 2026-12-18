@@ -9,7 +9,9 @@ description: Create an editable Blender scene and matching 3D preview, or revise
 
 Work from the workspace root on the attached runtime. On an included installation, use `blend-scene` for creation and revisions and `scene-edit` for a selected part. The first command prepares Blender automatically on supported hosted Linux workers. Allow a few minutes on first use. Never switch workers, run an installer or fetch packages yourself.
 
-Run `blend-scene doctor` only for an explicit setup or availability check. Report the Blender version and cache status or relay the specific failure. Keep the workspace intact on failure. For a manually imported skill, substitute `node .agents/skills/instafy-blender/scripts/blender.mjs` for either command. That mode needs Node 22+ and a trusted local installation of Blender 4.5 LTS or 4.3.2.
+For a space import, use Node 22+ and substitute `node .agents/skills/instafy-blender/scripts/blender.mjs` for either command. On Instafy Cloud Linux x64 and ARM64, when the user requests Blender work with this trusted import, add `--project-cache` immediately before the action. For example, run `node .agents/skills/instafy-blender/scripts/blender.mjs --project-cache build shelf.json shelf`. This lets the plugin prepare verified Debian packages in the space’s cache if Blender is missing. Use the same flag for revisions. On other machines use a trusted installation of Blender 4.5 LTS or 4.3.2.
+
+Importing the skill alone needs no download or setup command. Run `doctor` only for an explicit setup or availability check. Report the Blender version and cache status or relay the specific failure. Keep the workspace intact on failure.
 
 ## Make a model
 

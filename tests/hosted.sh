@@ -41,6 +41,14 @@ if [[ "$mode" == installed ]]; then
     scene-edit --help >/dev/null
     exec blend-scene "$@"
   ' bash)
+elif [[ "$mode" == trixie ]]; then
+  # A space import lives in the saved workspace. Exercise it on both architectures
+  # without a managed pack or command shims. Noble still covers the managed path.
+  for space in first second; do
+    mkdir -p "$tmp/$space/.agents/skills"
+    cp -R skills/instafy-blender "$tmp/$space/.agents/skills/"
+  done
+  command=(--entrypoint node "$image" .agents/skills/instafy-blender/scripts/blender.mjs --project-cache)
 else
   runner+=(--mount "type=bind,src=$PWD/skills/instafy-blender,dst=$pack,readonly")
   command=(--entrypoint node "$image" "$pack/scripts/blender.mjs")
