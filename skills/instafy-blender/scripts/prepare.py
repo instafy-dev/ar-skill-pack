@@ -1,4 +1,4 @@
-"""Assemble the managed Linux tool privately from digest-pinned Debian files.
+"""Assemble the Linux tool privately from digest-pinned Debian files.
 
 The project cache is untrusted. Only compressed packages persist there. Take a
 private verified copy before reading a member and never execute package scripts.
@@ -21,6 +21,12 @@ import threading
 import time
 
 PACK = Path("/opt/instafy/skill-packs/instafy-blender")
+# Verify the exact bytes parsed from an imported pack before using any package
+# locations, extraction paths or digests. Managed installs verify the whole tree.
+IMPORT_LOCKS = {
+    "linux-arm64": "d559f4788d497ffedaba1b0abc55a04561486a01542fb43780f8b9a0a80ea589",
+    "linux-x64": "5b9a48f2bfef17004f7633a26aae528d1b61392410f3af26a7613c6fc8d43ef9",
+}
 MIB = 1024 ** 2
 LOCAL = threading.local()
 
@@ -137,6 +143,9 @@ def extract(package, archive, root):
 
 def prepare(pack, platform, root, cache):
     lock = (pack / "scripts" / (platform + ".json")).read_bytes()
+    if pack != PACK:
+        check(hashlib.sha256(lock).hexdigest() == IMPORT_LOCKS[platform],
+              "Blender package list changed. Reimport the trusted skill.")
     spec = json.loads(lock)
     packages = spec["packages"]
     check(spec["platform"] == platform and 0 < len(packages) < 400)
@@ -174,11 +183,17 @@ def open_cache():
 
 if __name__ == "__main__":
     try:
-        check(Path(__file__).resolve().parent == PACK / "scripts" and sys.argv[1] in ("linux-arm64", "linux-x64"))
+        pack = Path(__file__).resolve().parents[1]
+        if sys.argv[2:] == ["--project-cache"]:
+            check(pack.parts[-3:] == (".agents", "skills", "instafy-blender"))
+            check(not Path("/usr/local/share/instafy-tools").exists())
+        else:
+            check(pack == PACK and len(sys.argv) == 2)
+        check(sys.argv[1] in IMPORT_LOCKS)
         os.umask(0o077)
         fd = open_cache()
         try:
-            print(json.dumps(prepare(PACK, sys.argv[1], Path.cwd(), fd)))
+            print(json.dumps(prepare(pack, sys.argv[1], Path.cwd(), fd)))
         finally:
             os.close(fd)
     except (ValueError, RuntimeError) as error:

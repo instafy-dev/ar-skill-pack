@@ -22,7 +22,15 @@ Hosted Linux x64 and ARM64 installations support automatic first use. The plugin
 
 The [package locks](skills/instafy-blender/scripts) select specific files from SHA-256 verified Debian packages. The plugin never runs package installers. It rechecks cached files and unpacks a private executable for each job. The cache survives worker replacement when the same project cache is mounted. A new host or empty cache can require another download. For offline use, prewarm the operator cache or provide a compatible local installation.
 
-To use the skill on a machine with Blender 4.5 LTS or 4.3.2 already installed, import `https://github.com/instafy-dev/ar-skill-pack/tree/main/skills/instafy-blender`. For a custom location set `BLENDER_BIN` to an absolute, trusted executable outside the project. Manual imports do not automatically download Blender.
+If the worker does not include Blender, import the plugin in the space’s chat.
+
+```text
+/skills import https://github.com/instafy-dev/ar-skill-pack/tree/main/skills/instafy-blender
+```
+
+Import only code you trust. Instafy saves this copy with the space. On supported Instafy Cloud Linux workers, ask for a Blender model and the skill uses `--project-cache` to prepare Blender on first use. When running it yourself, put that option before the action, for example `node .agents/skills/instafy-blender/scripts/blender.mjs --project-cache build shelf.json shelf`. It requires a writable project cache. Workers with an operator tool catalog need the included plugin to use that service.
+
+Without that option, an imported copy uses an existing Blender 4.5 LTS or 4.3.2 installation. For a custom location set `BLENDER_BIN` to an absolute, trusted executable outside the project.
 
 ## Install the AR skill in Instafy
 
@@ -82,6 +90,6 @@ Run `node --test tests/blender-roundtrip.mjs` with local Blender, or run `tests/
 
 To check an Instafy release, run the **Blender** workflow manually with the full `images.base.index` and `images.webdev.index` digest references from its `runtime-agent-multiarch-manifest.json`. Both images run on native ARM64 and x64 runners. The default `installed` check requires the image’s pinned skill to match this revision and uses its installed commands in a login shell. Before the plugin ships, choose `candidate` to mount the skill read-only for a compatibility check. Only `installed` verifies distribution. Neither test deploys anything or needs an account.
 
-To review a dependency refresh, run `scripts/blender-lock/generate.sh /tmp/blender-locks` on a Docker host that supports both architectures. Compare the output against the committed locks, check the Debian versions and file lists, then replace the reviewed JSON files. Keep the packages out of the repository. Run `node scripts/blender-manifest.mjs --write` after changing the skill and review the new tree hash.
+To review a dependency refresh, run `scripts/blender-lock/generate.sh /tmp/blender-locks` on a Docker host that supports both architectures. Compare the output against the committed locks, check the Debian versions and file lists, then replace the reviewed JSON files and update their SHA-256 values in `scripts/prepare.py` inside the Blender skill. Keep the packages out of the repository. Run `node scripts/blender-manifest.mjs --write` after changing the skill and review the new tree hash.
 
 The AR skill and repository use the [MIT license](LICENSE) except for the [Blender skill](skills/instafy-blender/LICENSE), which uses AGPL-3.0-only and includes [Instafy’s tool client](https://github.com/instafy-dev/instafy/blob/main/docker/skill-tools/client.mjs). No Blender or Debian binaries are included.

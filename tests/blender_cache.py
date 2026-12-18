@@ -62,9 +62,21 @@ class Packages(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prepare.download({"path": path}, self.private)
 
+    def test_import_rejects_edited_lock_before_any_download(self):
+        pack = self.stage / "instafy-blender"
+        (pack / "scripts").mkdir(parents=True)
+        for platform in prepare.IMPORT_LOCKS:
+            name = platform + ".json"
+            (pack / "scripts" / name).write_bytes((SCRIPTS / name).read_bytes() + b" ")
+            with patch.object(prepare, "download", side_effect=AssertionError):
+                with self.assertRaisesRegex(ValueError, "package list changed"):
+                    prepare.prepare(pack, platform, self.stage, self.fd)
+
     def test_platform_locks(self):
         for platform, arch in [("linux-arm64", "arm64"), ("linux-x64", "amd64")]:
-            lock = json.loads((SCRIPTS / (platform + ".json")).read_bytes())
+            data = (SCRIPTS / (platform + ".json")).read_bytes()
+            self.assertEqual(hashlib.sha256(data).hexdigest(), prepare.IMPORT_LOCKS[platform])
+            lock = json.loads(data)
             self.assertEqual(platform, lock["platform"])
             packages = lock["packages"]
             self.assertEqual(len(packages), len({p["sha256"] for p in packages}))

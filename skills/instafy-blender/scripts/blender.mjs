@@ -61,11 +61,13 @@ function input(name, extension, limit) {
 const managed = "/opt/instafy/skill-packs/instafy-blender";
 const pack = realpathSync(fileURLToPath(new URL("../", import.meta.url)));
 
-async function prepare(folder) {
+async function prepare(folder, projectCache = false) {
   const platform = process.platform + "-" + process.arch;
   required(["linux-arm64", "linux-x64"].includes(platform), "Unsupported Blender worker architecture.");
   const cache = process.env.INSTAFY_CACHE_DIR;
-  const child = spawn("/usr/bin/python3", ["-I", "-B", join(pack, "scripts/prepare.py"), platform], {
+  const args = ["-I", "-B", join(pack, "scripts/prepare.py"), platform];
+  if (projectCache) args.push("--project-cache");
+  const child = spawn("/usr/bin/python3", args, {
     cwd: folder,
     detached: true,
     env: {
@@ -110,7 +112,7 @@ async function prepare(folder) {
   }
 }
 
-async function binary(folder) {
+async function binary(folder, projectCache) {
   const override = process.env.BLENDER_BIN;
   const candidates = override
     ? [override]
@@ -129,6 +131,11 @@ async function binary(folder) {
       accessSync(path, c.X_OK);
       return { executable: path, cache: "local" };
     } catch {}
+  }
+  if (!override && projectCache) {
+    required(!existsSync("/usr/local/share/instafy-tools"),
+      "This machine uses operator-managed tools. Ask for the included Blender skill.");
+    return prepare(folder, true);
   }
   if (!override && pack === managed && existsSync(join(pack, ".instafy-pack.json"))) {
     // A configured operator catalog is authoritative even when unavailable.
@@ -265,6 +272,12 @@ function selectedPart([, path, expected, rawIndex, color]) {
   };
 }
 async function main(args) {
+  const projectCache = args[0] === "--project-cache";
+  if (projectCache) {
+    required(pack === join(root, ".agents/skills/instafy-blender"),
+      "Use --project-cache only from the root of a space with the imported Blender skill.");
+    args = args.slice(1);
+  }
   const [action] = args;
   const build = action === "build",
     doctor = action === "doctor",
@@ -294,9 +307,9 @@ async function main(args) {
       );
     }
   }
-  const folder = mkdtempSync(join(pack === managed ? "/tmp" : tmpdir(), "instafy-blender-"));
+  const folder = mkdtempSync(join(pack === managed || projectCache ? "/tmp" : tmpdir(), "instafy-blender-"));
   try {
-    const { executable, environment, ...tool } = await binary(folder);
+    const { executable, environment, ...tool } = await binary(folder, projectCache);
     if (source) write(join(folder, "source.blend"), source, { mode: 0o600 });
     write(join(folder, "job.json"), JSON.stringify(job), { mode: 0o600 });
     const result = await run(folder, executable, environment);
@@ -347,6 +360,7 @@ if (args.length === 1 && args[0] === "--pack-dir") {
     "  blend-scene build RECIPE.json OUTPUT",
     "  blend-scene revise SOURCE.blend EXPECTED_GIT_BLOB CHANGES.json OUTPUT",
     "  scene-edit recolor-part PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX '#RRGGBB' OUTPUT",
+    "For a trusted Linux space import, use node .agents/skills/instafy-blender/scripts/blender.mjs --project-cache before the action to allow verified Debian downloads.",
     "See SKILL.md and examples/ inside the directory printed by --pack-dir.",
   ].join("\n"));
 } else {

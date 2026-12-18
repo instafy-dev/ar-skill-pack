@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+
+test("importing the skill does not declare a setup job before the first Blender request", () => {
+  const guide = readFileSync(new URL("../skills/instafy-blender/SKILL.md", import.meta.url), "utf8");
+  // Instafy runs the Getting started section immediately on an import with --start.
+  assert.doesNotMatch(guide, /^## Getting started\s*$/im);
+  assert.match(guide, /blender\.mjs --project-cache build/);
+});
 
 test("the runtime can discover the Blender CLI without a tool or a working cache", (t) => {
   const skill = realpathSync(fileURLToPath(new URL("../skills/instafy-blender", import.meta.url)));
@@ -19,7 +26,30 @@ test("the runtime can discover the Blender CLI without a tool or a working cache
   assert.equal(run("--pack-dir"), skill);
   const help = run("--help");
   assert.match(help, /blend-scene build/);
+  assert.match(help, /--project-cache/);
   assert.match(help, /scene-edit recolor-part/);
   assert.equal(run("-h"), help);
   assert.deepEqual(readdirSync(cwd), []);
+});
+
+test("project downloads require an import and respect an explicit Blender executable", (t) => {
+  const skill = fileURLToPath(new URL("../skills/instafy-blender", import.meta.url));
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "blender-import-")));
+  t.after(() => rmSync(cwd, { force: true, recursive: true }));
+  const run = (folder, args) => {
+    const result = spawnSync(process.execPath, [join(folder, "scripts/blender.mjs"), ...args], {
+      cwd,
+      env: { BLENDER_BIN: join(cwd, "missing") },
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    assert.equal(result.status, 1, result.stderr);
+    return JSON.parse(result.stderr).error;
+  };
+  assert.match(run(skill, ["--project-cache", "doctor"]), /root of a space/);
+  const imported = join(cwd, ".agents/skills/instafy-blender");
+  cpSync(skill, imported, { recursive: true });
+  assert.match(run(imported, ["--project-cache", "doctor"]), /unavailable on this runtime/);
+  assert.match(run(imported, ["doctor"]), /unavailable on this runtime/);
+  assert.deepEqual(readdirSync(cwd), [".agents"]);
 });
