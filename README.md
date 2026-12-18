@@ -12,7 +12,19 @@ For an existing scan, try “Make the whole arch 120 mm wide. Keep its height an
 
 You can leave a returned link unopened and ask “Make the copy you just made 95 cm wide.” Every write reports the new file’s `path` and `blob` (full Git blob ID). Carry the pair forward to check that exact version. A selected part on the original stays with that version. Tap a part again to target it on the copy.
 
-## Install in Instafy
+## Editable Blender models
+
+On a worker that lists **Instafy Blender** under included skills, ask “Make a little radio in Blender with a cream tuning dial.” Open the returned GLB in Studio. Ask “Make just the dial teal.” Keep each preview, editable Blender file and scene record together so you can return to either version later. Use View in AR on a compatible device.
+
+The [Blender plugin](skills/instafy-blender/SKILL.md) is a separate skill. It makes simple assemblies of boxes and cylinders and supports color, position and rotation edits on named parts. Use trusted scenes made with the plugin. It does not import scans, run arbitrary Python requests or check printability.
+
+Hosted Linux x64 and ARM64 installations support automatic first use. The plugin prefers an existing compatible Blender or an operator-provided [tool cache](https://github.com/instafy-dev/instafy/tree/main/docker/skill-tools). An unavailable configured service fails closed. On standard Debian 13 and Ubuntu 24.04 workers it otherwise retrieves 210–239 MB from Debian on demand. Only package requests leave the worker during setup. Allow 1 GiB of temporary space plus the cache. Nothing is installed system-wide.
+
+The [package locks](skills/instafy-blender/scripts) select specific files from SHA-256 verified Debian packages. The plugin never runs package installers. It rechecks cached files and unpacks a private executable for each job. The cache survives worker replacement when the same project cache is mounted. A new host or empty cache can require another download. For offline use, prewarm the operator cache or provide a compatible local installation.
+
+To use the skill on a machine with Blender 4.5 LTS or 4.3.2 already installed, import `https://github.com/instafy-dev/ar-skill-pack/tree/main/skills/instafy-blender`. For a custom location set `BLENDER_BIN` to an absolute, trusted executable outside the project. Manual imports do not automatically download Blender.
+
+## Install the AR skill in Instafy
 
 Paste this line in the space's chat.
 
@@ -66,4 +78,8 @@ Use local, self-contained, static triangle GLBs up to 12 MiB. The CLI reports ax
 
 The portable unit is [skills/instafy-ar](skills/instafy-ar). The test suite copies it into an isolated workspace and exercises the installed CLI, geometry, transforms, annotations, invalid models and filesystem restrictions. CI runs the same tests without installing dependencies.
 
-Released under the [MIT license](LICENSE).
+Run `node --test tests/blender-roundtrip.mjs` with local Blender, or run `tests/hosted.sh trixie` and `tests/hosted.sh noble` with Docker. The hosted checks use a clean worker followed by a network-disabled replacement. Run `python3 -B tests/blender_cache.py` for offline cache tests.
+
+To review a dependency refresh, run `scripts/blender-lock/generate.sh /tmp/blender-locks` on a Docker host that supports both architectures. Compare the output against the committed locks, check the Debian versions and file lists, then replace the reviewed JSON files. Keep the packages out of the repository. Run `node scripts/blender-manifest.mjs --write` after changing the skill and review the new tree hash.
+
+The AR skill and repository use the [MIT license](LICENSE) except for the [Blender skill](skills/instafy-blender/LICENSE), which uses AGPL-3.0-only and includes [Instafy’s tool client](https://github.com/instafy-dev/instafy/blob/main/docker/skill-tools/client.mjs). No Blender or Debian binaries are included.

@@ -1,0 +1,39 @@
+name: Blender
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/blender.yml"
+      - "skills/instafy-blender/**"
+      - "scripts/blender*"
+      - "tests/blender*"
+      - "tests/hosted.sh"
+      - "tests/Dockerfile"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/blender.yml"
+      - "skills/instafy-blender/**"
+      - "scripts/blender*"
+      - "tests/blender*"
+      - "tests/hosted.sh"
+      - "tests/Dockerfile"
+
+permissions:
+  contents: read
+
+jobs:
+  provision:
+    name: ${{ matrix.distro }} on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [trixie, noble]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: tests/hosted.sh ${{ matrix.distro }}

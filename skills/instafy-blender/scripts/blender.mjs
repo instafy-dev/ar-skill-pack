@@ -1,0 +1,347 @@
+// Runtime-side launcher. Model requests are data, never Python source or shell arguments.
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  accessSync,
+  existsSync,
+  constants as c,
+  openSync,
+  closeSync,
+  readFileSync as read,
+  writeFileSync as write,
+  fstatSync,
+  mkdtempSync,
+  rmSync,
+  realpathSync,
+  lstatSync,
+  unlinkSync,
+  readSync,
+} from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+const hash = (b) =>
+  createHash("sha1")
+    .update("blob " + b.length + "\0")
+    .update(b)
+    .digest("hex");
+const fail = (message) => {
+  throw Error(message);
+};
+const required = (ok, message) => {
+  if (!ok) fail(message);
+};
+const root = realpathSync(".");
+const fileName = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}$/;
+const mib = 1024 ** 2;
+function input(name, extension, limit) {
+  required(
+    fileName.test(name) && name.endsWith(extension),
+    "Use a simple " + extension + " filename at the workspace root.",
+  );
+  const fd = openSync(name, c.O_RDONLY | c.O_NOFOLLOW | c.O_NONBLOCK);
+  try {
+    const s = fstatSync(fd);
+    required(
+      s.isFile() && s.nlink === 1 && s.size > 0 && s.size <= limit,
+      "Expected a single, bounded local file.",
+    );
+    const b = Buffer.alloc(s.size);
+    let offset = 0;
+    while (offset < b.length) {
+      const n = readSync(fd, b, offset, b.length - offset, null);
+      required(n > 0, "Input changed during read.");
+      offset += n;
+    }
+    return b;
+  } finally {
+    closeSync(fd);
+  }
+}
+const managed = "/opt/instafy/skill-packs/instafy-blender";
+const pack = realpathSync(fileURLToPath(new URL("../", import.meta.url)));
+
+async function prepare(folder) {
+  const platform = process.platform + "-" + process.arch;
+  required(["linux-arm64", "linux-x64"].includes(platform), "Unsupported Blender worker architecture.");
+  const cache = process.env.INSTAFY_CACHE_DIR;
+  const child = spawn("/usr/bin/python3", ["-I", "-B", join(pack, "scripts/prepare.py"), platform], {
+    cwd: folder,
+    detached: true,
+    env: {
+      PATH: "/usr/bin:/bin",
+      DPKG_DEB_THREADS_MAX: "1",
+      ...(cache && isAbsolute(cache) && cache !== root && !cache.startsWith(root + "/")
+        ? { INSTAFY_CACHE_DIR: cache } : {}),
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let out = "", error = "", stopped;
+  child.stdout.on("data", chunk => { out = (out + chunk).slice(0, 2048); });
+  child.stderr.on("data", chunk => { error = (error + chunk).slice(0, 512); });
+  function stop(message) {
+    stopped = message;
+    if (child.pid && child.exitCode === null) {
+      try { process.kill(-child.pid, "SIGKILL"); } catch {}
+    }
+  }
+  const cancel = () => stop("Blender setup cancelled.");
+  const timeout = setTimeout(() => stop("Blender setup timed out. Check the worker network."), 240000);
+  for (const sig of ["SIGTERM", "SIGINT"]) process.once(sig, cancel);
+  try {
+    const code = await new Promise((ok, no) => {
+      child.once("error", no);
+      child.once("close", ok);
+    });
+    if (stopped) fail(stopped);
+    required(code === 0, error.trim() || "Could not prepare Blender.");
+    return {
+      ...JSON.parse(out),
+      executable: join(folder, "bin/blender"),
+      environment: {
+        LD_LIBRARY_PATH: join(folder, "lib"),
+        BLENDER_SYSTEM_PYTHON: folder,
+        BLENDER_SYSTEM_RESOURCES: join(folder, "bin/4.3"),
+      },
+    };
+  } finally {
+    clearTimeout(timeout);
+    for (const sig of ["SIGTERM", "SIGINT"]) process.off(sig, cancel);
+  }
+}
+
+async function binary(folder) {
+  const override = process.env.BLENDER_BIN;
+  const candidates = override
+    ? [override]
+    : [
+        "/Applications/Blender.app/Contents/MacOS/Blender",
+        "/usr/bin/blender",
+        "/usr/local/bin/blender",
+        "/opt/blender/blender",
+        "/opt/homebrew/bin/blender",
+      ];
+  for (const name of candidates) {
+    if (!isAbsolute(name)) continue;
+    try {
+      const path = realpathSync(name);
+      if (path === root || path.startsWith(root + "/") || !lstatSync(path).isFile()) continue;
+      accessSync(path, c.X_OK);
+      return { executable: path, cache: "local" };
+    } catch {}
+  }
+  if (!override && pack === managed && existsSync(join(pack, ".instafy-pack.json"))) {
+    // A configured operator catalog is authoritative even when unavailable.
+    if (!existsSync("/usr/local/share/instafy-tools")) return prepare(folder);
+    const { resolvePackTool } = await import("./client.mjs");
+    return resolvePackTool(new URL("../", import.meta.url), "blender");
+  }
+  fail(
+    "Blender unavailable on this runtime. Install Blender 4.5 LTS or 4.3.2 on the selected runtime or set BLENDER_BIN to its trusted absolute executable outside this workspace.",
+  );
+}
+async function run(folder, program, environment) {
+  const worker = fileURLToPath(new URL("./scene.py", import.meta.url));
+  const child = spawn(
+    program,
+    [
+      "--background",
+      "--factory-startup",
+      "--disable-autoexec",
+      "--offline-mode",
+      "--threads",
+      "2",
+      "--python-exit-code",
+      "2",
+      "--python",
+      worker,
+    ],
+    {
+      cwd: folder,
+      env: {
+        PATH: "/usr/bin:/bin",
+        HOME: folder,
+        TMPDIR: folder,
+        LANG: "en_US.UTF-8",
+        ...environment,
+        BLENDER_USER_RESOURCES: join(folder, "user"),
+      },
+      stdio: "ignore",
+    },
+  );
+  let reason;
+  const stop = (message) => {
+    reason = message;
+    child.kill("SIGKILL");
+  };
+  const cancel = () => stop("Blender job cancelled.");
+  const timer = setTimeout(() => stop("Blender timed out."), 60000);
+  for (const sig of ["SIGTERM", "SIGINT"]) process.once(sig, cancel);
+  try {
+    const code = await new Promise((ok, no) => {
+      child.once("error", no);
+      child.once("close", ok);
+    });
+    if (reason) fail(reason);
+    if (code !== 0) {
+      let message = "Blender failed. Check that the selected runtime supports Blender 4.5 LTS or 4.3.2.";
+      try {
+        message = JSON.parse(read(join(folder, "failure.json"))).error;
+      } catch {}
+      fail(message);
+    }
+    return JSON.parse(read(join(folder, "result.json")));
+  } finally {
+    clearTimeout(timer);
+    for (const sig of ["SIGTERM", "SIGINT"]) process.off(sig, cancel);
+  }
+}
+// Publish only under unused names. Roll back only our own files on failure.
+function publish(files) {
+  const created = [];
+  try {
+    for (const [path, b] of files) {
+      const fd = openSync(path, "wx", 0o600);
+      try {
+        created.push([path, fstatSync(fd)]);
+        write(fd, b);
+      } finally {
+        closeSync(fd);
+      }
+    }
+  } catch (e) {
+    for (const [path, s] of created) {
+      try {
+        const t = lstatSync(path);
+        if (t.ino === s.ino && t.dev === s.dev) unlinkSync(path);
+      } catch {}
+    }
+    if (e.code === "EEXIST") fail("Output already exists. Choose a new name.");
+    throw e;
+  }
+}
+// An editable preview is one exact saved trio. Derive paths from the selected file,
+// never from the contents of the scene record.
+function selectedPart([, path, expected, rawIndex, color]) {
+  const preview = input(path, ".glb", 12 * mib);
+  required(hash(preview) === expected, "Preview changed. Refresh and reselect.");
+  required(
+    /^(0|[1-9][0-9]?)$/.test(rawIndex) && /^#[0-9a-f]{6}$/i.test(color),
+    "Use an original node index and #RRGGBB.",
+  );
+  const nodeIndex = Number(rawIndex);
+  const stem = path.slice(0, -4),
+    scene = stem + ".blend",
+    record = stem + ".scene.json";
+  const bytes = input(record, ".scene.json", 64 * 1024);
+  const meta = JSON.parse(bytes);
+  required(
+    meta?.glb?.path === path &&
+      meta.glb.blob === expected &&
+      meta.blend?.path === scene &&
+      Array.isArray(meta.parts) &&
+      meta.parts.length <= 96,
+    "No matching editable scene. Refresh and reselect.",
+  );
+  const entries = meta.parts.filter((p) => p?.nodeIndex === nodeIndex);
+  const name = entries[0]?.name;
+  required(
+    entries.length === 1 &&
+      typeof name === "string" &&
+      meta.parts.filter((p) => p?.name === name).length === 1,
+    "Select one unambiguous node in the saved preview.",
+  );
+  return {
+    scene,
+    sourceBlob: meta.blend.blob,
+    selection: { blob: expected, nodeIndex, name },
+    request: { changes: [{ name, color }] },
+    recheck: () =>
+      required(
+        hash(input(path, ".glb", 12 * mib)) === expected &&
+          bytes.equals(input(record, ".scene.json", 64 * 1024)),
+        "Selection changed while editing. Refresh and reselect.",
+      ),
+  };
+}
+async function main(args) {
+  const [action] = args;
+  const build = action === "build",
+    doctor = action === "doctor",
+    part = action === "recolor-part";
+  required(
+    (doctor && args.length === 1) ||
+      (build && args.length === 3) ||
+      (part && args.length === 6) ||
+      (action === "revise" && args.length === 5),
+    "Use doctor, build RECIPE.json OUTPUT, revise SOURCE.blend EXPECTED_GIT_BLOB CHANGES.json OUTPUT or recolor-part PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX #RRGGBB OUTPUT.",
+  );
+  const stem = args.at(-1);
+  required(fileName.test(stem), "Choose a short output name without folders.");
+  const selected = part ? selectedPart(args) : null;
+  const sourcePath = selected?.scene ?? args[1],
+    sourceBlob = selected ? selected.sourceBlob : args[2];
+  const job = { action: part ? "revise" : action };
+  if (selected) job.selection = selected.selection;
+  let source;
+  if (!doctor) {
+    job.request = selected?.request ?? JSON.parse(input(args.at(-2), ".json", 64 * 1024));
+    if (!build) {
+      source = input(sourcePath, ".blend", 16 * mib);
+      required(
+        hash(source) === sourceBlob,
+        "Scene changed. Review the saved source and refresh the preview.",
+      );
+    }
+  }
+  const folder = mkdtempSync(join(pack === managed ? "/tmp" : tmpdir(), "instafy-blender-"));
+  try {
+    const { executable, environment, ...tool } = await binary(folder);
+    if (source) write(join(folder, "source.blend"), source, { mode: 0o600 });
+    write(join(folder, "job.json"), JSON.stringify(job), { mode: 0o600 });
+    const result = await run(folder, executable, environment);
+    if (doctor)
+      return {
+        ...result,
+        runtime: { platform: process.platform, architecture: process.arch, ...(environment ? {} : { executable }), ...tool },
+      };
+    const files = [];
+    for (const [ext, limit] of [
+      ["blend", 16],
+      ["glb", 12],
+    ]) {
+      const path = join(folder, "scene." + ext),
+        stat = lstatSync(path);
+      required(
+        stat.isFile() && stat.size > 0 && stat.size <= limit * mib,
+        "Output exceeds this workspace or preview limit.",
+      );
+      const bytes = read(path),
+        name = stem + "." + ext;
+      result[ext] = { path: name, blob: hash(bytes), bytes: bytes.length };
+      files.push([name, bytes]);
+    }
+    if (source) {
+      required(
+        hash(input(sourcePath, ".blend", 16 * mib)) === sourceBlob,
+        "Scene changed while editing. Reopen the latest version.",
+      );
+      selected?.recheck();
+      result.parentBlob = sourceBlob;
+      if (selected) result.selection = selected.selection;
+    }
+    files.push([stem + ".scene.json", Buffer.from(JSON.stringify(result, null, 2) + "\n")]);
+    publish(files);
+    return { ...result, provisioning: tool };
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+main(process.argv.slice(2))
+  .then((r) => console.log(JSON.stringify(r, null, 2)))
+  .catch((e) => {
+    console.error(
+      JSON.stringify({ error: e.code === "ELOOP" ? "Choose a regular file, not a link." : e.message }),
+    );
+    process.exitCode = 1;
+  });

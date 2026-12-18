@@ -19,3 +19,5 @@ jobs:
         with:
           node-version: 22
       - run: npm test
+      - run: node scripts/blender-manifest.mjs
+      - run: python3 -B tests/blender_cache.py

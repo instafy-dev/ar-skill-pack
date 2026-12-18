@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "name": "instafy-blender",
+  "version": "0.2.0",
+  "tools": {
+    "blender": "4.3.2"
+  },
+  "description": "Create editable Blender models, revise named parts and preview them in 3D.",
+  "skill": "SKILL.md",
+  "cli": {
+    "entry": "scripts/blender.mjs"
+  },
+  "bin": {
+    "blend-scene": "scripts/blender.mjs",
+    "scene-edit": "scripts/blender.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "env": [
+    "BLENDER_BIN"
+  ],
+  "activity": {
+    "blend-scene": {
+      "doctor": {
+        "live": "Checking Blender",
+        "role": "quiet"
+      },
+      "build": {
+        "live": "Building the model",
+        "done": "created the model",
+        "role": "outcome",
+        "when": "success"
+      },
+      "revise": {
+        "live": "Revising the model",
+        "done": "updated the model",
+        "role": "outcome",
+        "when": "success"
+      }
+    },
+    "scene-edit": {
+      "recolor-part": {
+        "live": "Recoloring the selected part",
+        "done": "recolored the selected part",
+        "role": "outcome",
+        "when": "success"
+      }
+    }
+  },
+  "files": 11,
+  "bytes": 306552,
+  "tree_sha256": "f35ed3cecc466885716176c03f8453e3a04ca48c9ffa779ace3e8ce5807b1e83"
+}

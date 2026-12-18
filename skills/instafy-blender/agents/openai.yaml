@@ -1,0 +1,4 @@
+interface:
+  display_name: "Instafy Blender"
+  short_description: "Create editable Blender models with Studio previews"
+  default_prompt: "Use $instafy-blender to make an editable retro radio with a cream tuning dial."
