@@ -16,7 +16,7 @@ You can leave a returned link unopened and ask “Make the copy you just made 95
 
 On a worker that lists **Instafy Blender** under included skills, ask “Make a little radio in Blender with a cream tuning dial.” Open the returned GLB in Studio. Ask “Make just the dial teal.” Keep each preview, editable Blender file and scene record together so you can return to either version later. Use View in AR on a compatible device.
 
-The [Blender plugin](skills/instafy-blender/SKILL.md) is a separate skill. It makes simple assemblies of boxes and cylinders and supports color, position and rotation edits on named parts. Use trusted scenes made with the plugin. It does not import scans, run arbitrary Python requests or check printability.
+The [Blender plugin](skills/instafy-blender/SKILL.md) makes editable assemblies of boxes and cylinders. Open the preview and ask “Make it 20% wider” or “Add a handle on top.” To change one part, tap it and ask “Make this a cylinder” or “Round these edges.” Each edit saves a new Blender file, GLB and scene record. The original remains available. Use trusted scenes made with the plugin. Scan import, arbitrary Python and printability checks are outside its scope.
 
 Hosted Linux x64 and ARM64 installations support automatic first use. The plugin prefers an existing compatible Blender or an operator-provided [tool cache](https://github.com/instafy-dev/instafy/tree/main/docker/skill-tools). An unavailable configured service fails closed. On standard Debian 13 and Ubuntu 24.04 workers it otherwise retrieves 210–239 MB from Debian on demand. Only package requests leave the worker during setup. Allow 1 GiB of temporary space plus the cache. Nothing is installed system-wide.
 

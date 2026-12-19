@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "name": "instafy-blender",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "tools": {
     "blender": "4.3.2"
   },
-  "description": "Create editable Blender models, revise named parts and preview them in 3D.",
+  "description": "Create editable Blender models, resize or reshape parts, and add new parts in chat.",
   "skill": "SKILL.md",
   "cli": {
     "entry": "scripts/blender.mjs"
@@ -40,6 +40,12 @@
       }
     },
     "scene-edit": {
+      "change-part": {
+        "live": "Editing the selected part",
+        "done": "edited the selected part",
+        "role": "outcome",
+        "when": "success"
+      },
       "recolor-part": {
         "live": "Recoloring the selected part",
         "done": "recolored the selected part",
@@ -49,6 +55,6 @@
     }
   },
   "files": 11,
-  "bytes": 309465,
-  "tree_sha256": "831a3660752860bc28f9a7c2ded8727823dc292bbf76eac82d0d3ab037626089"
+  "bytes": 316677,
+  "tree_sha256": "64e961dbd3918c0e685309dcb9fb132f34fed0fc1247f4017e4f25c6057da2ba"
 }
