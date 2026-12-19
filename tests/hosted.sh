@@ -143,8 +143,10 @@ wider = check("second", "wider", "hit", 51)
 rounded = check("second", "rounded", "hit", 51)
 assert wider["parentBlob"] == second["blend"]["blob"]
 assert rounded["parentBlob"] == wider["blend"]["blob"]
-assert wider["sizeMmXYZ"] == [252, 89.975, 179.5]
-assert rounded["sizeMmXYZ"] == [252, 89.975, 181.5]
+assert wider["sizeMmXYZ"] == [252, 89.975, 179.5], wider["sizeMmXYZ"]
+# The 76 mm stand projects 2 mm past the 72 mm enclosure at the back.
+# The front dial still sets the other depth limit.
+assert rounded["sizeMmXYZ"] == [252, 91.975, 181.5], rounded["sizeMmXYZ"]
 parts = {p["name"]: p for p in wider["parts"]}
 assert parts["Enclosure"]["size"] == [252, 72, 124]
 assert parts["Stand"]["size"] == [180, 70, 6]
