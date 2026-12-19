@@ -44,6 +44,19 @@ function fixture(t) {
   const put = (name, data) => write(file(name), JSON.stringify(data));
   return { cwd, cli, call, run, bad, file, put };
 }
+// Check the actual exported meshes as well as Blender's scene record.
+function preview(file, meta) {
+  const buf = read(file(meta.glb.path));
+  assert.equal(id(buf), meta.glb.blob);
+  const gltf = JSON.parse(buf.subarray(20, 20 + buf.readUInt32LE(12)));
+  return Object.fromEntries(gltf.nodes.map((node) => {
+    const primitive = gltf.meshes[node.mesh].primitives[0];
+    return [node.name, {
+      indices: gltf.accessors[primitive.indices].count,
+      color: gltf.materials[primitive.material].pbrMetallicRoughness.baseColorFactor,
+    }];
+  }));
+}
 test("setup reports a missing installation and refuses a workspace executable", (t) => {
   const { call, file } = fixture(t);
   copyFileSync(process.execPath, file("blender"));
@@ -78,6 +91,59 @@ test("Blender creates editable, versioned models inside a space", (t) => {
   put("unknown.json", { changes: [{ name: "Dial", color: "#123456" }] });
   bad(["revise", "radio.blend", a.blend.blob, "unknown.json", "wrong"], /existing part/);
   assert(!existsSync(file("wrong.blend")));
+});
+test("revisions resize local axes, round edges, add parts and scale about the model center", (t) => {
+  const { run, file, put } = fixture(t);
+  const plate = {
+    name: "Plate", shape: "box", size: [40, 20, 10], rotation: [0, 0, 90],
+    center: [50, 20, 5], color: "#315966",
+  };
+  put("plate.json", { parts: [plate] });
+  const original = run("build", "plate.json", "original");
+  function revise(parent, change, stem) {
+    put("edit.json", change);
+    const next = run("revise", parent.blend.path, parent.blend.blob, "edit.json", stem);
+    assert.equal(next.parentBlob, parent.blend.blob);
+    assert.equal(id(read(file(parent.blend.path))), parent.blend.blob);
+    return next;
+  }
+  const rounded = revise(original, { changes: [{ name: "Plate", size: [50, 30, 10], bevel: 2 }] }, "rounded");
+  assert.deepEqual(rounded.sizeMmXYZ, [30, 50, 10]);
+  assert.deepEqual(rounded.parts[0].size, [50, 30, 10]);
+  const before = preview(file, original).Plate;
+  const after = preview(file, rounded).Plate;
+  assert(after.indices > before.indices);
+  assert.deepEqual(after.color, before.color);
+
+  const post = { name: "Post", shape: "cylinder", size: [4, 4, 10], center: [60, 20, 15], color: "#FFA000" };
+  const assembly = revise(rounded, { add: [post] }, "assembly");
+  assert.deepEqual(assembly.sizeMmXYZ, [30, 50, 20]);
+  assert.deepEqual(preview(file, assembly).Plate, after);
+  const wider = revise(assembly, { scale: [1.2, 1, 1] }, "wider");
+  assert.deepEqual(wider.sizeMmXYZ, [36, 50, 20]);
+  assert.deepEqual(wider.parts.find((p) => p.name === "Plate").center, plate.center);
+  assert.deepEqual(wider.parts.find((p) => p.name === "Post").center, [62, 20, 15]);
+  assert.deepEqual(preview(file, wider).Post.color, preview(file, assembly).Post.color);
+});
+test("invalid geometry revisions fail without publishing or changing the source", (t) => {
+  const { run, file, put, bad } = fixture(t);
+  const part = { name: "Foot", shape: "box", size: [10, 10, 2], center: [0, 0, 1], color: "#315966" };
+  put("design.json", { parts: [part] });
+  const original = run("build", "design.json", "base");
+  for (const [request, error] of [
+    [{ scale: [1, 0, 1] }, /scale|range/i],
+    [{ changes: [{ name: part.name, bevel: 1 }] }, /bevel|radius|range/i],
+    [{ changes: [{ name: part.name, size: [10, -5, 2] }] }, /size|dimension|range/i],
+    [{ changes: [{ name: part.name, size: part.size, sizeFactor: [2, 1, 1] }] }, /size/i],
+    [{ add: [part] }, /name/i],
+    [{ add: Array.from({ length: 96 }, (_, i) => ({ ...part, name: "Foot " + i })) }, /96/],
+  ]) {
+    put("edit.json", request);
+    bad(["revise", original.blend.path, original.blend.blob, "edit.json", "bad"], error);
+    for (const ext of ["blend", "glb", "scene.json"]) assert(!existsSync(file("bad." + ext)));
+  }
+  assert.equal(id(read(file(original.blend.path))), original.blend.blob);
+  assert.equal(id(read(file(original.glb.path))), original.glb.blob);
 });
 test("paths, unsupported requests and partial output collisions fail without replacing files", (t) => {
   const { file, put, bad } = fixture(t);
@@ -136,19 +202,9 @@ test("a verified selection recolors one original node and refuses stale or forge
   const b = run(...args, "next");
   assert.equal(b.parentBlob, a.blend.blob);
   assert.deepEqual(b.parts, a.parts);
-  assert.deepEqual(b.selection, { blob: a.glb.blob, ...pick });
-  function paint(meta) {
-    const buf = read(file(meta.glb.path));
-    const gltf = JSON.parse(buf.subarray(20, 20 + buf.readUInt32LE(12)));
-    return Object.fromEntries(
-      gltf.nodes.map((n) => [
-        n.name,
-        gltf.materials[gltf.meshes[n.mesh].primitives[0].material].pbrMetallicRoughness.baseColorFactor,
-      ]),
-    );
-  }
-  assert.deepEqual(paint(a).Base, paint(b).Base);
-  assert.notDeepEqual(paint(a).Top, paint(b).Top);
+  assert.deepEqual(b.selection, { blob: a.glb.blob, name: pick.name, nodeIndex: pick.nodeIndex });
+  assert.deepEqual(preview(file, a).Base, preview(file, b).Base);
+  assert.notDeepEqual(preview(file, a).Top.color, preview(file, b).Top.color);
   bad([...args.slice(0, 3), "88", args[4], "no"], /unambiguous node/);
   bad([args[0], args[1], b.glb.blob, ...args.slice(3), "no"], /Preview changed/);
   put("two.scene.json", {
@@ -161,5 +217,30 @@ test("a verified selection recolors one original node and refuses stale or forge
   bad([...args, "no"], /Scene changed/);
   put("two.scene.json", { ...a, blend: { ...a.blend, blob: b.blend.blob } });
   bad([...args, "no"], /no longer matches/);
+  for (const ext of ["blend", "glb", "scene.json"]) assert(!existsSync(file("no." + ext)));
+});
+test("a geometry selection changes only the picked part and cannot be redirected", (t) => {
+  const { run, put, bad, file } = fixture(t);
+  const base = { name: "Base", shape: "box", size: [60, 40, 8], center: [0, 0, 4], color: "#315966" };
+  put("design.json", { parts: [base, { ...base, name: "Top", center: [0, 0, 12] }] });
+  const a = run("build", "design.json", "two");
+  const { name, nodeIndex } = a.parts.find((p) => p.name === "Top");
+  const args = ["change-part", a.glb.path, a.glb.blob, String(nodeIndex), "edit.json"];
+  put("edit.json", { shape: "cylinder", sizeFactor: [1.25, 1.5, 1.5], center: [0, 0, 14] });
+  const b = run(...args, "round");
+  assert.deepEqual(b.selection, { blob: a.glb.blob, name, nodeIndex });
+  assert.equal(b.parentBlob, a.blend.blob);
+  assert.deepEqual(b.sizeMmXYZ, [75, 60, 20]);
+  const before = preview(file, a);
+  const after = preview(file, b);
+  assert.deepEqual(before.Base, after.Base);
+  assert.deepEqual(before.Top.color, after.Top.color);
+  assert(after.Top.indices > before.Top.indices);
+  bad([args[0], args[1], b.glb.blob, ...args.slice(3), "no"], /Preview changed/);
+  for (const forbidden of [{ name: "Base" }, { scale: [2, 1, 1] }, { add: [base] }]) {
+    put("edit.json", { size: [10, 10, 10], ...forbidden });
+    bad([...args, "no"], /select/i);
+  }
+  assert.equal(id(read(file(a.blend.path))), a.blend.blob);
   for (const ext of ["blend", "glb", "scene.json"]) assert(!existsSync(file("no." + ext)));
 });

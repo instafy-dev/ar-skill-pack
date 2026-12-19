@@ -229,13 +229,10 @@ function publish(files) {
 }
 // An editable preview is one exact saved trio. Derive paths from the selected file,
 // never from the contents of the scene record.
-function selectedPart([, path, expected, rawIndex, color]) {
+function selectedPart([action, path, expected, rawIndex, value]) {
   const preview = input(path, ".glb", 12 * mib);
   required(hash(preview) === expected, "Preview changed. Refresh and reselect.");
-  required(
-    /^(0|[1-9][0-9]?)$/.test(rawIndex) && /^#[0-9a-f]{6}$/i.test(color),
-    "Use an original node index and #RRGGBB.",
-  );
+  required(/^(0|[1-9][0-9]?)$/.test(rawIndex), "Use an original node index.");
   const nodeIndex = Number(rawIndex);
   const stem = path.slice(0, -4),
     scene = stem + ".blend",
@@ -258,11 +255,24 @@ function selectedPart([, path, expected, rawIndex, color]) {
       meta.parts.filter((p) => p?.name === name).length === 1,
     "Select one unambiguous node in the saved preview.",
   );
+  let change;
+  if (action === "recolor-part") {
+    required(/^#[0-9a-f]{6}$/i.test(value), "Use a #RRGGBB color.");
+    change = { color: value };
+  } else {
+    change = JSON.parse(input(value, ".json", 64 * 1024));
+    const fields = ["size", "sizeFactor", "shape", "bevel", "center", "rotation", "color"];
+    required(
+      change && typeof change === "object" && !Array.isArray(change) &&
+        Object.keys(change).length > 0 && Object.keys(change).every(key => fields.includes(key)),
+      "Use one selected part change without a name, scale or additions.",
+    );
+  }
   return {
     scene,
     sourceBlob: meta.blend.blob,
     selection: { blob: expected, nodeIndex, name },
-    request: { changes: [{ name, color }] },
+    request: { changes: [{ ...change, name }] },
     recheck: () =>
       required(
         hash(input(path, ".glb", 12 * mib)) === expected &&
@@ -281,13 +291,13 @@ async function main(args) {
   const [action] = args;
   const build = action === "build",
     doctor = action === "doctor",
-    part = action === "recolor-part";
+    part = action === "recolor-part" || action === "change-part";
   required(
     (doctor && args.length === 1) ||
       (build && args.length === 3) ||
       (part && args.length === 6) ||
       (action === "revise" && args.length === 5),
-    "Use doctor, build RECIPE.json OUTPUT, revise SOURCE.blend EXPECTED_GIT_BLOB CHANGES.json OUTPUT or recolor-part PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX #RRGGBB OUTPUT.",
+    "Use doctor, build, revise, change-part or recolor-part. See --help for arguments.",
   );
   const stem = args.at(-1);
   required(fileName.test(stem), "Choose a short output name without folders.");
@@ -359,6 +369,9 @@ if (args.length === 1 && args[0] === "--pack-dir") {
     "  blend-scene doctor",
     "  blend-scene build RECIPE.json OUTPUT",
     "  blend-scene revise SOURCE.blend EXPECTED_GIT_BLOB CHANGES.json OUTPUT",
+    "    CHANGES.json can include scale [x,y,z] factors, changes to named parts and add for new parts.",
+    "  scene-edit change-part PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX CHANGE.json OUTPUT",
+    "    CHANGE.json edits just this part. Use size in mm or sizeFactor, shape, bevel, center, rotation or color. Omit name.",
     "  scene-edit recolor-part PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX '#RRGGBB' OUTPUT",
     "For a trusted Linux space import, use node .agents/skills/instafy-blender/scripts/blender.mjs --project-cache before the action to allow verified Debian downloads.",
     "See SKILL.md and examples/ inside the directory printed by --pack-dir.",

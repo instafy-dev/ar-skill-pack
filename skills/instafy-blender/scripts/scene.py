@@ -6,8 +6,9 @@ from pathlib import Path
 import re
 import struct
 
+import bmesh
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 WORK = Path.cwd()
 
@@ -30,6 +31,13 @@ def number(n, low, high):
 def vector(values, low, high, factor=0.001):
     check(isinstance(values, list) and len(values) == 3, "Use three numbers in XYZ order.")
     return [number(n, low, high) * factor for n in values]
+
+
+def factors(values):
+    check(isinstance(values, list) and len(values) == 3
+          and all(type(n) in (float, int) and .01 <= n <= 100 for n in values),
+          "Use three XYZ scale factors between 0.01 and 100.")
+    return values
 
 
 def label(name):
@@ -68,30 +76,115 @@ def update(obj, item):
         paint(obj, item["color"])
 
 
+def primitive(mesh, shape, size):
+    # Replace only the explicitly requested geometry. Keep the same object,
+    # its material slots, transform and live modifiers.
+    check(shape in ("box", "cylinder"), "Choose box or cylinder.")
+    matrix = Matrix.Diagonal(Vector(size)).to_4x4()
+    bm = bmesh.new()
+    try:
+        if shape == "box":
+            bmesh.ops.create_cube(bm, size=1, matrix=matrix)
+        else:
+            bmesh.ops.create_cone(bm, segments=64, radius1=.5, radius2=.5,
+                                  depth=1, cap_ends=True, cap_tris=False, matrix=matrix)
+        bm.to_mesh(mesh)
+    finally:
+        bm.free()
+
+
+def mesh_size(obj):
+    # Object.dimensions includes the evaluated bevel. Size edits refer to
+    # the actual saved mesh in its own axes, before modifiers or rotation.
+    return [max(axis) - min(axis) for axis in zip(*(v.co for v in obj.data.vertices))]
+
+
+def check_size(size):
+    check(len(size) == 3 and all(.1 <= round(d * 1000, 4) <= 10000 for d in size),
+          "Use local dimensions from 0.1 to 10000 mm.")
+
+
+def set_bevel(obj, item, limit):
+    bevels = [m for m in obj.modifiers if m.type == "BEVEL"]
+    check(len(bevels) <= 1 and all(m.offset_type == "OFFSET" for m in bevels),
+          "Use one offset bevel per part before changing its geometry.")
+    if "bevel" not in item:
+        check(not bevels or bevels[0].width <= .49 * limit + 1e-8,
+              "That size is too small for the existing bevel. Specify a smaller bevel or 0.")
+        return
+    width = item["bevel"]
+    check(type(width) in (float, int) and 0 <= width <= limit * 490 + 1e-6,
+          "Use a bevel from 0 to 49% of the smallest local dimension in mm.")
+    if bevels:
+        bevels[0].width = width / 1000
+    elif width:
+        mod = obj.modifiers.new("Edge radius", "BEVEL")
+        mod.width = width / 1000
+        mod.segments = 5
+        mod.harden_normals = True
+        if not any(m.type == "WEIGHTED_NORMAL" for m in obj.modifiers):
+            obj.modifiers.new("Face normals", "WEIGHTED_NORMAL")
+
+
 def create(item):
     fields(item, ["name", "shape", "size", "center", "color"], ["rotation", "bevel"])
     name = label(item["name"])
     check(name not in bpy.data.objects, "Each part needs a different name.")
     size = vector(item["size"], 0.1, 10000)
-    if item["shape"] == "box":
-        bpy.ops.mesh.primitive_cube_add(size=1)
-    elif item["shape"] == "cylinder":
-        bpy.ops.mesh.primitive_cylinder_add(vertices=64, radius=.5, depth=1)
-    else:
-        raise ValueError("Choose box or cylinder.")
-    obj = bpy.context.object
-    obj.name = name
-    obj.data.name = name
-    obj.scale = size
-    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    obj = bpy.data.objects.new(name, bpy.data.meshes.new(name))
+    bpy.context.scene.collection.objects.link(obj)
+    primitive(obj.data, item["shape"], size)
     update(obj, item)
-    edge = number(item.get("bevel", 0), 0, min(size) * 490) / 1000
-    if edge:
-        mod = obj.modifiers.new("Edge radius", "BEVEL")
-        mod.width = edge
-        mod.segments = 5
-        mod.harden_normals = True
-        obj.modifiers.new("Face normals", "WEIGHTED_NORMAL")
+    set_bevel(obj, item, min(size))
+
+
+def reshape(obj, item):
+    check("size" not in item or "sizeFactor" not in item,
+          "Choose either size or sizeFactor for a part.")
+    check(min(obj.scale) > 0 and all(s == 1 for s in obj.delta_scale),
+          "Apply negative or delta scale in Blender before reshaping this part.")
+    raw = mesh_size(obj)
+    check(len(raw) == 3 and min(raw) > 0, "Choose a three-dimensional part to reshape.")
+    size = [d * s for d, s in zip(raw, obj.scale)]
+    if "size" in item:
+        size = vector(item["size"], .1, 10000)
+    elif "sizeFactor" in item:
+        size = [d * s for d, s in zip(size, factors(item["sizeFactor"]))]
+    check_size(size)
+    # Keep any existing stretch on the modifiers, unless the user gives an
+    # absolute bevel in mm. In that case bake the stretch into the mesh first.
+    if "bevel" in item:
+        obj.scale = (1, 1, 1)
+    target = [d / s for d, s in zip(size, obj.scale)]
+    if "shape" in item:
+        primitive(obj.data, item["shape"], target)
+    else:
+        ratio = Vector([d / old for d, old in zip(target, raw)])
+        obj.data.transform(Matrix.Diagonal(ratio).to_4x4())
+    set_bevel(obj, item, min(target))
+
+
+def scale_scene(objects, values):
+    world = Matrix.Diagonal(Vector(factors(values)))
+    center = Vector([(a + b) / 2 for a, b in bounds(objects)])
+    for obj in objects.values():
+        # A world-axis stretch can be a different local-axis stretch on
+        # each part (for example a dial turned 90 degrees).
+        basis = obj.matrix_world.to_3x3()
+        check(basis.determinant() != 0, "Apply zero scales before resizing.")
+        axes = basis.normalized()
+        local = axes.transposed() @ world @ axes
+        if any(abs(local[i][j]) > 1e-6 * max(values) for i in range(3) for j in range(3) if i != j):
+            check(not any(m.type == "BEVEL" and m.width for m in obj.modifiers),
+                  "That stretch would shear a rotated bevel. Scale uniformly or resize parts by name.")
+            obj.data.transform((basis.inverted() @ world @ basis).to_4x4())
+        else:
+            obj.scale = [s * local[i][i] for i, s in enumerate(obj.scale)]
+        offset = obj.matrix_world.translation - center
+        obj.location += world @ offset - offset
+    bpy.context.view_layer.update()
+    for obj in objects.values():
+        check_size([d * s for d, s in zip(mesh_size(obj), obj.matrix_world.to_scale())])
 
 
 def validate():
@@ -143,6 +236,55 @@ def verify_selection(selection, objects):
           and node.get("name") == selection["name"], "Part mapping changed. Refresh and reselect.")
 
 
+def bounds(objects):
+    deps = bpy.context.evaluated_depsgraph_get()
+    corners = []
+    for obj in objects.values():
+        evaluated = obj.evaluated_get(deps)
+        corners.extend(evaluated.matrix_world @ v.co for v in evaluated.data.vertices)
+    limits = [(min(axis), max(axis)) for axis in zip(*corners)]
+    check(len(limits) == 3 and all(-20 <= a < b <= 20 for a, b in limits), "Check scene bounds.")
+    return limits
+
+
+def revise(req, job):
+    fields(req, [], ["changes", "add", "scale"])
+    changes = req.get("changes", [])
+    additions = req.get("add", [])
+    check(isinstance(changes, list) and len(changes) <= 96, "Use up to 96 changes.")
+    check(isinstance(additions, list) and ("changes" in req or additions or "scale" in req),
+          "Provide changes, scale or a list of parts to add.")
+    bpy.ops.wm.open_mainfile(filepath=str(WORK / "source.blend"), load_ui=False, use_scripts=False)
+    objects = validate()
+    check(len(objects) + len(additions) <= 96, "Use at most 96 parts including additions.")
+    if "selection" in job:
+        selection = job["selection"]
+        check(set(req) == {"changes"} and len(changes) == 1 and isinstance(changes[0], dict)
+              and changes[0].get("name") == selection["name"], "Edit only the selected part.")
+        verify_selection(selection, objects)
+    if "scale" in req:
+        scale_scene(objects, req["scale"])
+    seen = set()
+    geometry = {"size", "sizeFactor", "shape", "bevel"}
+    for item in changes:
+        fields(item, ["name"], ["center", "rotation", "color", *geometry])
+        name = label(item["name"])
+        check(name in objects and name not in seen and len(item) > 1, "Use each existing part once.")
+        seen.add(name)
+        if geometry.intersection(item):
+            reshape(objects[name], item)
+        update(objects[name], item)
+    for item in additions:
+        create(item)
+
+
+def part_record(obj, index):
+    scale = obj.matrix_world.to_scale()
+    return {"name": obj.name, "nodeIndex": index,
+            "size": [round(d * abs(s) * 1000, 4) for d, s in zip(mesh_size(obj), scale)],
+            "center": [round(d * 1000, 4) for d in obj.matrix_world.translation]}
+
+
 def main():
     job = json.loads((WORK / "job.json").read_text())
     check(bpy.app.version[:2] == (4, 5) or bpy.app.version[:3] == (4, 3, 2),
@@ -163,38 +305,20 @@ def main():
         for item in req["parts"]:
             create(item)
     else:
-        fields(req, ["changes"])
-        check(isinstance(req["changes"], list) and len(req["changes"]) <= 96, "Use up to 96 changes.")
-        bpy.ops.wm.open_mainfile(filepath=str(WORK / "source.blend"), load_ui=False, use_scripts=False)
-        objects = validate()
-        if "selection" in job:
-            verify_selection(job["selection"], objects)
-        seen = set()
-        for item in req["changes"]:
-            fields(item, ["name"], ["center", "rotation", "color"])
-            name = label(item["name"])
-            check(name in objects and name not in seen and len(item) > 1, "Use each existing part once.")
-            seen.add(name)
-            update(objects[name], item)
+        revise(req, job)
 
     bpy.context.view_layer.update()
     objects = validate()
-    deps = bpy.context.evaluated_depsgraph_get()
-    corners = []
-    for obj in objects.values():
-        evaluated = obj.evaluated_get(deps)
-        corners.extend(evaluated.matrix_world @ v.co for v in evaluated.data.vertices)
-    limits = [(min(axis), max(axis)) for axis in zip(*corners)]
-    check(len(limits) == 3 and all(-20 <= a < b <= 20 for a, b in limits), "Check scene bounds.")
-    result["sizeMmXYZ"] = [round((b-a)*1000, 4) for a, b in limits]
+    result["sizeMmXYZ"] = [round((b-a)*1000, 4) for a, b in bounds(objects)]
     bpy.ops.object.select_all(action="DESELECT")
     bpy.context.preferences.filepaths.save_version = 0
     check("FINISHED" in bpy.ops.wm.save_as_mainfile(filepath=str(WORK / "scene.blend"), compress=True),
           "Could not save an editable scene.")
     doc = export(WORK / "scene.glb")
-    result["parts"] = [{"name": n["name"], "nodeIndex": i} for i, n in enumerate(doc["nodes"]) if "mesh" in n]
-    check(len(result["parts"]) == len(objects) and {p["name"] for p in result["parts"]} == objects.keys(),
+    parts = [(i, n.get("name")) for i, n in enumerate(doc["nodes"]) if "mesh" in n]
+    check(len(parts) == len(objects) and {name for _, name in parts} == objects.keys(),
           "The preview did not preserve all named parts.")
+    result["parts"] = [part_record(objects[name], i) for i, name in parts]
     return result
 
 

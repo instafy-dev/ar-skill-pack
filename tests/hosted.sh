@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Two disposable Linux workers. Only saved files and the project cache survive.
+# Disposable Linux workers. Only saved files and the project cache survive.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 pack=/opt/instafy/skill-packs/instafy-blender
@@ -39,6 +39,7 @@ if [[ "$mode" == installed ]]; then
     test "$(command -v scene-edit)" = /usr/local/bin/scene-edit
     blend-scene --help >/dev/null
     scene-edit --help >/dev/null
+    if [[ "$1" == change-part ]]; then exec scene-edit "$@"; fi
     exec blend-scene "$@"
   ' bash)
 elif [[ "$mode" == trixie ]]; then
@@ -54,12 +55,12 @@ else
   command=(--entrypoint node "$image" "$pack/scripts/blender.mjs")
 fi
 worker() {
-  local space=$1 network=$2
+  local space=$1 network=$2 stem=${!#}  # Every command ends with the output stem.
   shift 2
   "${runner[@]}" --network "$network" \
     --mount "type=bind,src=$tmp/$space,dst=/workspace/space" \
     --mount "type=bind,src=$tmp/cache,dst=/workspace/.cache" \
-    "${command[@]}" "$@" >"$tmp/$space.json"
+    "${command[@]}" "$@" >"$tmp/$stem.json"
 }
 
 cp skills/instafy-blender/examples/radio.json "$tmp/first/"
@@ -68,6 +69,28 @@ cp "$tmp/first"/radio.{blend,glb,scene.json} "$tmp/second/"
 cp skills/instafy-blender/examples/teal.json "$tmp/second/"
 blob=$(git hash-object "$tmp/first/radio.blend")
 worker second none revise radio.blend "$blob" teal.json revised
+
+# Widen the existing assembly, then add a stand in absolute millimeters.
+cat >"$tmp/second/resize.json" <<'JSON'
+{
+  "scale": [1.2, 1, 1],
+  "add": [{"name": "Stand", "shape": "box", "center": [0, 0, -3], "size": [180, 70, 6], "color": "#155454"}]
+}
+JSON
+blob=$(git hash-object "$tmp/second/revised.blend")
+worker second none revise revised.blend "$blob" resize.json wider
+
+# Select the new part using its current GLB mapping, without a name in the edit.
+node_index=$(python3 - "$tmp/wider.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as file:
+    [part] = [p for p in json.load(file)["parts"] if p["name"] == "Stand"]
+print(part["nodeIndex"])
+PY
+)
+echo '{"shape":"cylinder","size":[186,76,8],"center":[0,0,-4],"bevel":1}' >"$tmp/second/round.json"
+blob=$(git hash-object "$tmp/second/wider.glb")
+worker second none change-part wider.glb "$blob" "$node_index" round.json rounded
 
 python3 - "$tmp" <<'PY'
 import hashlib
@@ -78,17 +101,17 @@ from pathlib import Path
 
 os.chdir(sys.argv[1])
 
-def check(worker, stem, cache):
-    result = json.loads(Path(worker + ".json").read_bytes())
+def check(worker, stem, cache, count):
+    result = json.loads(Path(stem + ".json").read_bytes())
     provision = result.pop("provisioning")
-    print(worker, result["blender"], provision)
+    print(worker, stem, result["blender"], provision)
     assert provision["scope"] == "project" and provision["cache"] == cache
     if cache == "miss":
         assert provision["packagesFetched"] > 0
     else:
         assert provision["packagesFetched"] == 0
     assert result == json.loads(Path(worker, stem + ".scene.json").read_bytes())
-    assert len(result["parts"]) == 50
+    assert len(result["parts"]) == count
     for ext in ("blend", "glb"):
         name = f"{stem}.{ext}"
         data = Path(worker, name).read_bytes()
@@ -96,24 +119,44 @@ def check(worker, stem, cache):
         assert result[ext]["blob"] == hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
     return result
 
-def colors(name):
+def meshes(name):
     data = Path(name).read_bytes()
     assert data[:4] == b"glTF" and data[16:20] == b"JSON"
     doc = json.loads(data[20:20 + int.from_bytes(data[12:16], "little")])
     out = {}
     for node in doc["nodes"]:
         mesh = doc["meshes"][node["mesh"]]
-        material = doc["materials"][mesh["primitives"][0]["material"]]
-        out[node["name"]] = material["pbrMetallicRoughness"]["baseColorFactor"]
+        primitive = mesh["primitives"][0]
+        material = doc["materials"][primitive["material"]]
+        out[node["name"]] = (material["pbrMetallicRoughness"]["baseColorFactor"],
+                             doc["accessors"][primitive["indices"]]["count"])
     return out
 
-first = check("first", "radio", "miss")
-second = check("second", "revised", "hit")
+first = check("first", "radio", "miss", 50)
+second = check("second", "revised", "hit", 50)
 assert first["blend"]["blob"] == second["parentBlob"] != second["blend"]["blob"]
 assert first["glb"]["blob"] != second["glb"]["blob"]
 assert first["parts"] == second["parts"] and first["sizeMmXYZ"] == second["sizeMmXYZ"]
-before, after = colors("first/radio.glb"), colors("second/revised.glb")
-assert [name for name in before if before[name] != after[name]] == ["Tuning dial"]
+before, after = meshes("first/radio.glb"), meshes("second/revised.glb")
+assert [name for name in before if before[name][0] != after[name][0]] == ["Tuning dial"]
+wider = check("second", "wider", "hit", 51)
+rounded = check("second", "rounded", "hit", 51)
+assert wider["parentBlob"] == second["blend"]["blob"]
+assert rounded["parentBlob"] == wider["blend"]["blob"]
+assert wider["sizeMmXYZ"] == [252, 89.975, 179.5], wider["sizeMmXYZ"]
+# The 76 mm stand projects 2 mm past the 72 mm enclosure at the back.
+# The front dial still sets the other depth limit.
+assert rounded["sizeMmXYZ"] == [252, 91.975, 181.5], rounded["sizeMmXYZ"]
+parts = {p["name"]: p for p in wider["parts"]}
+assert parts["Enclosure"]["size"] == [252, 72, 124]
+assert parts["Stand"]["size"] == [180, 70, 6]
+assert rounded["selection"] == {"name": "Stand", "nodeIndex": parts["Stand"]["nodeIndex"],
+                               "blob": wider["glb"]["blob"]}
+wide_meshes, round_meshes = meshes("second/wider.glb"), meshes("second/rounded.glb")
+box, cylinder = wide_meshes.pop("Stand"), round_meshes.pop("Stand")
+assert box[0] == cylinder[0] and box[1] == 36 < cylinder[1]
+assert wide_meshes == round_meshes
+assert all(after[name][0] == wide_meshes[name][0] for name in after)
 for suffix in ("blend", "glb", "scene.json"):
     name = "radio." + suffix
     assert Path("first", name).read_bytes() == Path("second", name).read_bytes()
