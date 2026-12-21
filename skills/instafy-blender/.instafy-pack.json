@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "name": "instafy-blender",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "tools": {
     "blender": "4.3.2"
   },
-  "description": "Create editable Blender models, edit selected parts and matching assemblies, and undo the last saved change.",
+  "description": "Create editable Blender models, change parts or assemblies and undo edits. Ask for missing fit limits or unclear part groups before starting.",
   "skill": "SKILL.md",
   "cli": {
     "entry": "scripts/blender.mjs"
@@ -65,6 +65,6 @@
     }
   },
   "files": 12,
-  "bytes": 333001,
-  "tree_sha256": "e2050b524f00112e89ce25ae925c7ecefa0e0420f880cc563fbf40c00b242359"
+  "bytes": 334110,
+  "tree_sha256": "80e99790e959d9567e47780215f7dac2ed1c88b5067ebec2901b0236376b8082"
 }

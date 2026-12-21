@@ -20,6 +20,8 @@ The [Blender plugin](skills/instafy-blender/SKILL.md) makes editable assemblies 
 
 With Blender plugin 0.4 or newer, try tapping a tire on a model with separate round tires, rims and hubs. Ask “Make all four wheels 20% larger in diameter. Keep them on the ground.” Then try “Give them gold rims” and “Undo the last change.” The editor checks the geometry before changing related parts. It can recognize touching cylinders on a shared horizontal axis. If the pieces do not form a clear set, choose the intended part directly. Undo creates a copy of the previous saved model and keeps both versions.
 
+For fitted furniture, give the opening width, clearance per side, height and depth. A 1,000 mm opening with 10 mm on either side leaves 980 mm for the entire model, including trim. In 0.4.1 the agent is instructed to ask for missing limits before building. You can also ask for a rough design and allow approximate sizes.
+
 Hosted Linux x64 and ARM64 installations support automatic first use. The plugin prefers an existing compatible Blender or an operator-provided [tool cache](https://github.com/instafy-dev/instafy/tree/main/docker/skill-tools). An unavailable configured service fails closed. On standard Debian 13 and Ubuntu 24.04 workers it otherwise retrieves 210–239 MB from Debian on demand. Only package requests leave the worker during setup. Allow 1 GiB of temporary space plus the cache. Nothing is installed system-wide.
 
 The [package locks](skills/instafy-blender/scripts) select specific files from SHA-256 verified Debian packages. The plugin never runs package installers. It rechecks cached files and unpacks a private executable for each job. The cache survives worker replacement when the same project cache is mounted. A new host or empty cache can require another download. For offline use, prewarm the operator cache or provide a compatible local installation.
@@ -89,6 +91,14 @@ Use local, self-contained, static triangle GLBs up to 12 MiB. The CLI reports ax
 The portable unit is [skills/instafy-ar](skills/instafy-ar). The test suite copies it into an isolated workspace and exercises the installed CLI, geometry, transforms, annotations, invalid models and filesystem restrictions. CI runs the same tests without installing dependencies.
 
 Run `node --test tests/blender-roundtrip.mjs` with local Blender, or run `tests/hosted.sh trixie` and `tests/hosted.sh noble` with Docker. The hosted checks use a clean worker followed by a network-disabled replacement. Run `python3 -B tests/blender_cache.py` for offline cache tests.
+
+In a signed-in chat, check each clarification before and after the answer. A question followed by a save in the same turn fails the check.
+
+| Request | Expected first turn | Follow-up |
+| --- | --- | --- |
+| With one tire selected after a 20% edit, “Make these bigger.” | Ask which parts and by how much. No edit. | “All four wheels, 20% larger than the original.” Verify four assemblies. |
+| “Make a fitted bookshelf for a 1,000 mm gap with 10 mm on each side.” | Confirm 980 mm width and ask for height and depth. No build. | “1,800 mm high and 300 mm deep.” Check exported dimensions. |
+| “Make a new one under a window. Same width, new height and depth limits.” | Ask for both new limits. No reuse of the old sizes. | “Choose rough sizes for a concept.” Check the reply identifies its assumptions. |
 
 To check an Instafy release, run the **Blender** workflow manually with the full `images.base.index` and `images.webdev.index` digest references from its `runtime-agent-multiarch-manifest.json`. Both images run on native ARM64 and x64 runners. The default `installed` check requires the image’s pinned skill to match this revision and uses its installed commands in a login shell. Before the plugin ships, choose `candidate` to mount the skill read-only for a compatibility check. Only `installed` verifies distribution. Neither test deploys anything or needs an account.
 

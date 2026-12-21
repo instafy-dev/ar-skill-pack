@@ -40,9 +40,9 @@ if (names.length > 256 || bytes > 8 * 1024 * 1024) throw new Error("Pack exceeds
 const manifest = {
   schema: 1,
   name: "instafy-blender",
-  version: "0.4.0",
+  version: "0.4.1",
   tools: { blender: "4.3.2" },
-  description: "Create editable Blender models, edit selected parts and matching assemblies, and undo the last saved change.",
+  description: "Create editable Blender models, change parts or assemblies and undo edits. Ask for missing fit limits or unclear part groups before starting.",
   skill: "SKILL.md",
   cli: { entry },
   bin: { "blend-scene": entry, "scene-edit": entry },
