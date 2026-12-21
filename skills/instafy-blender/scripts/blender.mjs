@@ -20,6 +20,7 @@ import {
 import { isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { captureParent, undo } from "./undo.mjs";
 const hash = (b) =>
   createHash("sha1")
     .update("blob " + b.length + "\0")
@@ -256,7 +257,9 @@ function selectedPart([action, path, expected, rawIndex, value]) {
     "Select one unambiguous node in the saved preview.",
   );
   let change;
-  if (action === "recolor-part") {
+  if (action === "part-scope") {
+    change = null;
+  } else if (action === "recolor-part") {
     required(/^#[0-9a-f]{6}$/i.test(value), "Use a #RRGGBB color.");
     change = { color: value };
   } else {
@@ -264,7 +267,8 @@ function selectedPart([action, path, expected, rawIndex, value]) {
     const fields = ["size", "sizeFactor", "shape", "bevel", "center", "rotation", "color"];
     required(
       change && typeof change === "object" && !Array.isArray(change) &&
-        Object.keys(change).length > 0 && Object.keys(change).every(key => fields.includes(key)),
+        Object.keys(change).length > 0 &&
+        ("scope" in change || Object.keys(change).every(key => fields.includes(key))),
       "Use one selected part change without a name, scale or additions.",
     );
   }
@@ -272,7 +276,7 @@ function selectedPart([action, path, expected, rawIndex, value]) {
     scene,
     sourceBlob: meta.blend.blob,
     selection: { blob: expected, nodeIndex, name },
-    request: { changes: [{ ...change, name }] },
+    request: change === null || "scope" in change ? { related: change } : { changes: [{ ...change, name }] },
     recheck: () =>
       required(
         hash(input(path, ".glb", 12 * mib)) === expected &&
@@ -289,24 +293,26 @@ async function main(args) {
     args = args.slice(1);
   }
   const [action] = args;
-  const build = action === "build",
+  if (action === "undo") return undo(args, { input, hash, required, fileName, publish });
+  const inspect = action === "part-scope",
+    build = action === "build",
     doctor = action === "doctor",
     part = action === "recolor-part" || action === "change-part";
   required(
     (doctor && args.length === 1) ||
       (build && args.length === 3) ||
-      (part && args.length === 6) ||
+      (part && args.length === 6) || (inspect && args.length === 4) ||
       (action === "revise" && args.length === 5),
-    "Use doctor, build, revise, change-part or recolor-part. See --help for arguments.",
+    "See --help for supported Blender commands and arguments.",
   );
   const stem = args.at(-1);
   required(fileName.test(stem), "Choose a short output name without folders.");
-  const selected = part ? selectedPart(args) : null;
+  const selected = part || inspect ? selectedPart(args) : null;
   const sourcePath = selected?.scene ?? args[1],
     sourceBlob = selected ? selected.sourceBlob : args[2];
   const job = { action: part ? "revise" : action };
   if (selected) job.selection = selected.selection;
-  let source;
+  let source, parentRecordBlob;
   if (!doctor) {
     job.request = selected?.request ?? JSON.parse(input(args.at(-2), ".json", 64 * 1024));
     if (!build) {
@@ -315,6 +321,7 @@ async function main(args) {
         hash(source) === sourceBlob,
         "Scene changed. Review the saved source and refresh the preview.",
       );
+      if (job.action === "revise") parentRecordBlob = captureParent(sourcePath, sourceBlob, { input, hash });
     }
   }
   const folder = mkdtempSync(join(pack === managed || projectCache ? "/tmp" : tmpdir(), "instafy-blender-"));
@@ -328,6 +335,11 @@ async function main(args) {
         ...result,
         runtime: { platform: process.platform, architecture: process.arch, ...(environment ? {} : { executable }), ...tool },
       };
+    if (inspect) {
+      selected.recheck();
+      required(hash(input(sourcePath, ".blend", 16 * mib)) === sourceBlob, "Scene changed. Refresh and reselect.");
+      return { ...result, selection: selected.selection };
+    }
     const files = [];
     for (const [ext, limit] of [
       ["blend", 16],
@@ -351,11 +363,19 @@ async function main(args) {
       );
       selected?.recheck();
       result.parentBlob = sourceBlob;
+      if (parentRecordBlob) {
+        required(parentRecordBlob === captureParent(sourcePath, sourceBlob, { input, hash }),
+          "Parent record or preview changed during the edit. Reopen the latest version.");
+        result.parentRecordBlob = parentRecordBlob;
+      }
       if (selected) result.selection = selected.selection;
     }
     files.push([stem + ".scene.json", Buffer.from(JSON.stringify(result, null, 2) + "\n")]);
+    required(files.at(-1)[1].length <= 64 * 1024, "Scene record exceeds the 64 KiB limit.");
     publish(files);
-    return { ...result, provisioning: tool };
+    // This index belongs to the new preview. Never reuse a previous GLB's index.
+    const next = selected && result.parts.find(p => p.name === selected.selection.name);
+    return { ...result, ...(next ? { followUp: { blob: result.glb.blob, nodeIndex: next.nodeIndex } } : {}), provisioning: tool };
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
@@ -370,6 +390,10 @@ if (args.length === 1 && args[0] === "--pack-dir") {
     "  blend-scene build RECIPE.json OUTPUT",
     "  blend-scene revise SOURCE.blend EXPECTED_GIT_BLOB CHANGES.json OUTPUT",
     "    CHANGES.json can include scale [x,y,z] factors, changes to named parts and add for new parts.",
+    "  blend-scene undo CURRENT.glb EXPECTED_PREVIEW_BLOB EXPECTED_RECORD_BLOB PARENT.glb OUTPUT",
+    "    Use the current preview and scene record IDs from the saved revision and an unused output name.",
+    "  scene-edit part-scope PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX",
+    "    Inspect related parts before an explicit assembly or matching-set edit. See SKILL.md.",
     "  scene-edit change-part PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX CHANGE.json OUTPUT",
     "    CHANGE.json edits just this part. Use size in mm or sizeFactor, shape, bevel, center, rotation or color. Omit name.",
     "  scene-edit recolor-part PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX '#RRGGBB' OUTPUT",

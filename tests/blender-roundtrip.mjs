@@ -244,3 +244,73 @@ test("a geometry selection changes only the picked part and cannot be redirected
   assert.equal(id(read(file(a.blend.path))), a.blend.blob);
   for (const ext of ["blend", "glb", "scene.json"]) assert(!existsSync(file("no." + ext)));
 });
+
+test("the picked assembly, its matching set and one repeated member have separate scopes", (t) => {
+  const { run, bad, file, put } = fixture(t);
+  const turned = (name, x, y, d, width) => ({
+    name, shape: "cylinder", size: [d, d, width], rotation: [0, 90, 0],
+    center: [x, y, 25], color: "#283544",
+  });
+  const parts = [
+    turned("L outer", -50, 0, 50, 20), turned("L ring", -60, 0, 32, 2), turned("L cap", -61, 0, 12, 3),
+    turned("R outer", 50, 0, 50, 20), turned("R ring", 60, 0, 32, 2), turned("R cap", 61, 0, 12, 3),
+    turned("Spare", 100, 0, 50, 20), turned("Different", -50, 60, 42, 20),
+    turned("Different ring", -60, 60, 32, 2),
+    { name: "Base", shape: "box", size: [90, 35, 18], center: [0, 0, 40], color: "#1964AB" },
+  ];
+  put("design.json", { parts });
+  const original = run("build", "design.json", "original");
+  const byName = (result, name) => result.parts.find(p => p.name === name);
+  const pick = (result, name) => [result.glb.path, result.glb.blob, String(byName(result, name).nodeIndex)];
+  const selected = pick(original, "R ring");
+  const initial = run("part-scope", ...selected);
+  const expected = ["R", "L"].map(s => ["outer", "ring", "cap"].map(
+    m => byName(original, s + " " + m).nodeIndex,
+  ));
+  assert.deepEqual(initial.groups, expected);
+  assert.equal(initial.parts.length, 6);
+  assert(!existsSync(file(selected[2] + ".scene.json")));
+  bad(["part-scope", ...pick(original, "Spare")], /assembly/);
+  bad(["part-scope", ...pick(original, "Base")], /round/);
+  bad(["part-scope", selected[0], "0".repeat(40), selected[2]], /Preview changed/);
+  const diameter = { diameterFactor: 1.2, anchor: "bottom" };
+  const change = (target, request, name) => {
+    put("edit.json", request);
+    return run("change-part", ...target, "edit.json", name);
+  };
+  const one = change(selected, { scope: "assembly", groups: [expected[0]], ...diameter }, "one");
+  assert.deepEqual(byName(one, "L ring"), byName(original, "L ring"));
+  assert.deepEqual(byName(one, "R outer").size, [60, 60, 20]);
+  assert.deepEqual(byName(one, "R ring").center, [60, 0, 30]);
+  assert.equal(one.editedParts.length, 3);
+  const all = change(selected, { scope: "matching", groups: expected, ...diameter }, "all");
+  assert.equal(all.editedParts.length, 6);
+  for (const name of ["L outer", "R outer"]) assert.deepEqual(byName(all, name).size, [60, 60, 20]);
+  for (const name of ["Spare", "Base", "Different", "Different ring"]) {
+    assert.deepEqual(byName(all, name), byName(original, name));
+  }
+  assert.deepEqual(all.followUp, { blob: all.glb.blob, nodeIndex: byName(all, "R ring").nodeIndex });
+  const current = pick(all, "R ring");
+  const scope = run("part-scope", ...current);
+  const color = { scope: "matching", groups: scope.groups, memberIndex: scope.groups[0][1], color: "#D4AF37" };
+  const gold = change(current, color, "gold");
+  assert.deepEqual(gold.parts, all.parts);
+  const before = preview(file, all), after = preview(file, gold);
+  for (const { name } of parts) {
+    if (name === "L ring" || name === "R ring") assert.notDeepEqual(before[name].color, after[name].color);
+    else assert.deepEqual(before[name], after[name]);
+  }
+  const restored = run("undo", gold.glb.path, gold.glb.blob, id(read(file("gold.scene.json"))), all.glb.path, "undo");
+  for (const ext of ["glb", "blend"]) assert.equal(restored[ext].blob, all[ext].blob);
+  assert.equal(restored.undoOf, gold.blend.blob);
+  for (const request of [
+    { ...color, memberIndex: byName(all, "Base").nodeIndex },
+    { ...color, groups: [scope.groups[1]] }, { ...color, scope: "assembly" },
+    { ...color, name: "Base" }, { ...color, ...diameter },
+  ]) {
+    put("edit.json", request);
+    bad(["change-part", ...current, "edit.json", "bad"], /scope|member|fields/i);
+  }
+  assert(!existsSync(file("bad.blend")));
+  assert.equal(id(read(file(original.glb.path))), original.glb.blob);
+});
