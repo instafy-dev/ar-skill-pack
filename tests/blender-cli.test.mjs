@@ -29,6 +29,8 @@ test("the runtime can discover the Blender CLI without a tool or a working cache
   assert.match(help, /--project-cache/);
   assert.match(help, /scene-edit recolor-part/);
   assert.match(help, /scene-edit change-part/);
+  assert.match(help, /scene-edit part-scope/);
+  assert.match(help, /blend-scene undo/);
   assert.match(help, /sizeFactor/);
   assert.equal(run("-h"), help);
   assert.deepEqual(readdirSync(cwd), []);

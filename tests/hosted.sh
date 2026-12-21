@@ -92,6 +92,12 @@ echo '{"shape":"cylinder","size":[186,76,8],"center":[0,0,-4],"bevel":1}' >"$tmp
 blob=$(git hash-object "$tmp/second/wider.glb")
 worker second none change-part wider.glb "$blob" "$node_index" round.json rounded
 
+# Another offline worker restores the exact earlier pair without invoking Blender.
+worker second none undo rounded.glb "$(git hash-object "$tmp/second/rounded.glb")" \
+  "$(git hash-object "$tmp/second/rounded.scene.json")" wider.glb restored
+cmp "$tmp/second/restored.glb" "$tmp/second/wider.glb"
+cmp "$tmp/second/restored.blend" "$tmp/second/wider.blend"
+
 python3 - "$tmp" <<'PY'
 import hashlib
 import json
@@ -104,6 +110,9 @@ os.chdir(sys.argv[1])
 def check(worker, stem, cache, count):
     result = json.loads(Path(stem + ".json").read_bytes())
     provision = result.pop("provisioning")
+    if "selection" in result:
+        [part] = [p for p in result["parts"] if p["name"] == result["selection"]["name"]]
+        assert result.pop("followUp") == {"blob": result["glb"]["blob"], "nodeIndex": part["nodeIndex"]}
     print(worker, stem, result["blender"], provision)
     assert provision["scope"] == "project" and provision["cache"] == cache
     if cache == "miss":

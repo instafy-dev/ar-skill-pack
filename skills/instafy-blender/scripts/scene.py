@@ -234,6 +234,107 @@ def verify_selection(selection, objects):
     names = [n.get("name") for n in doc["nodes"] if "mesh" in n]
     check(len(names) == len(objects) and set(names) == objects.keys() and "mesh" in node
           and node.get("name") == selection["name"], "Part mapping changed. Refresh and reselect.")
+    return {n["name"]: i for i, n in enumerate(doc["nodes"]) if "mesh" in n}
+
+
+def round_part(obj, index):
+    """Recognize the two circular end rings of an unmodified cylinder mesh."""
+    verts = obj.data.vertices
+    if not 24 <= len(verts) <= 1024 or len(verts) % 2:
+        return None
+    matrix = obj.matrix_world
+    axis = matrix.to_3x3().col[2].normalized()
+    # A horizontal spindle has a meaningful floor clearance. Leave tilted
+    # or deformed parts to the ordinary single-mesh editor.
+    if abs(axis.z) > 1e-6 or not matrix.to_3x3().normalized().is_orthogonal:
+        return None
+    half = len(verts) // 2
+    scale = matrix.to_scale()
+    first = verts[0].co
+    radius = math.hypot(first.x * scale.x, first.y * scale.y)
+    depth = abs(first.z * scale.z) * 2
+    if min(radius, depth) < .00004:
+        return None
+    rings = [[], []]
+    for v in verts:
+        x, y, z = (a*b for a, b in zip(v.co, scale))
+        if abs(math.hypot(x, y) - radius) > 1e-7 or abs(abs(z) * 2 - depth) > 1e-7:
+            return None
+        rings[int(z > 0)].append(math.atan2(y, x))
+    for angles in rings:
+        angles.sort()
+        if len(angles) != half or any(abs(b-a-math.tau/half) > 1e-4 for a, b in zip(angles, angles[1:])):
+            return None
+    return (index, obj, axis, radius, depth)
+
+
+def related_parts(objects, indices, selection):
+    # Infer only touching, coaxial stacks. Names, colors, and editable
+    # sidecar metadata are never evidence of a geometric relationship.
+    parts = [p for obj in objects.values() if (p := round_part(obj, indices[obj.name]))]
+    picked = next((p for p in parts if p[0] == selection["nodeIndex"]), None)
+    check(picked, "Select a supported round part or edit the single part.")
+    axis = picked[2]
+    parts = [p for p in parts if axis.cross(p[2]).length < 1e-5]
+
+    def joined(a, b):
+        delta = a[1].matrix_world.translation - b[1].matrix_world.translation
+        return delta.cross(axis).length < 1e-6 and abs(delta.dot(axis)) <= (a[4]+b[4])/2 + 1e-6
+
+    assemblies = []
+    while parts:
+        group = [parts.pop()]
+        for member in group:
+            for other in parts[:]:
+                if joined(member, other):
+                    group.append(other)
+                    parts.remove(other)
+        assemblies.append(sorted(group, key=lambda p: -p[3]))
+    target = next(g for g in assemblies if picked in g)
+    check(len(target) > 1 and all(a[3]-b[3] > 1e-6 for a, b in zip(target, target[1:])),
+          "No unambiguous assembly here. Edit the single part or ask for clarification.")
+
+    def profile(group):
+        # Compare diameters, thicknesses and relative positions up to a
+        # reflection along the spindle, so opposite sides can match.
+        center = group[0][1].matrix_world.translation
+        offsets = [(p[1].matrix_world.translation-center).dot(axis) for p in group]
+        sign = next((1 if x > 0 else -1 for x in offsets if abs(x) > 1e-6), 1)
+        return [(p[3], p[4], x*sign) for p, x in zip(group, offsets)]
+
+    expected = profile(target)
+    matches = [g for g in assemblies if g is not target and len(g) == len(target) and
+               all(abs(x-y) < 1e-6 for a, b in zip(expected, profile(g)) for x, y in zip(a, b))]
+    return [target, *sorted(matches, key=lambda g: g[0][0])]
+
+
+def assembly_changes(request, groups):
+    fields(request, ["scope", "groups"], ["diameterFactor", "anchor", "memberIndex", "color"])
+    scope = request["scope"]
+    check(scope == "assembly" or (scope == "matching" and len(groups) > 1),
+          "Choose the selected assembly or its verified matches.")
+    targets = groups[:1] if scope == "assembly" else groups
+    expected = [[part[0] for part in group] for group in targets]
+    supplied = request["groups"]
+    check(supplied == expected and all(type(i) is int for group in supplied for i in group),
+          "Scope changed. Check part-scope again and confirm the intended parts.")
+    if "color" in request:
+        fields(request, ["scope", "groups", "memberIndex", "color"])
+        index = request["memberIndex"]
+        check(type(index) is int and index in expected[0], "Choose a member of the selected assembly.")
+        k = expected[0].index(index)
+        return [{"name": group[k][1].name, "color": request["color"]} for group in targets]
+    fields(request, ["scope", "groups", "diameterFactor", "anchor"])
+    factor = number(request["diameterFactor"], .01, 100)
+    check(request["anchor"] in ("center", "bottom"), "Keep the center or bottom fixed.")
+    changes = []
+    for group in targets:
+        shift = group[0][3]*(factor-1) if request["anchor"] == "bottom" else 0
+        for _, obj, *_ in group:
+            # Keep each part's thickness and position along the spindle.
+            obj.location.z += shift
+            changes.append({"name": obj.name, "sizeFactor": [factor, factor, 1]})
+    return changes
 
 
 def bounds(objects):
@@ -248,20 +349,31 @@ def bounds(objects):
 
 
 def revise(req, job):
-    fields(req, [], ["changes", "add", "scale"])
+    related = "selection" in job and isinstance(req, dict) and "related" in req
+    if related:
+        fields(req, ["related"])
+    else:
+        fields(req, [], ["changes", "add", "scale"])
     changes = req.get("changes", [])
     additions = req.get("add", [])
     check(isinstance(changes, list) and len(changes) <= 96, "Use up to 96 changes.")
-    check(isinstance(additions, list) and ("changes" in req or additions or "scale" in req),
+    check(isinstance(additions, list) and (related or "changes" in req or additions or "scale" in req),
           "Provide changes, scale or a list of parts to add.")
     bpy.ops.wm.open_mainfile(filepath=str(WORK / "source.blend"), load_ui=False, use_scripts=False)
     objects = validate()
     check(len(objects) + len(additions) <= 96, "Use at most 96 parts including additions.")
     if "selection" in job:
         selection = job["selection"]
-        check(set(req) == {"changes"} and len(changes) == 1 and isinstance(changes[0], dict)
-              and changes[0].get("name") == selection["name"], "Edit only the selected part.")
-        verify_selection(selection, objects)
+        indices = verify_selection(selection, objects)
+        if related:
+            groups = related_parts(objects, indices, selection)
+            if job["action"] == "part-scope":
+                return {"groups": [[p[0] for p in group] for group in groups],
+                        "parts": [part_record(p[1], p[0]) for group in groups for p in group]}
+            changes = assembly_changes(req["related"], groups)
+        else:
+            check(set(req) == {"changes"} and len(changes) == 1 and isinstance(changes[0], dict)
+                  and changes[0].get("name") == selection["name"], "Edit only the selected part.")
     if "scale" in req:
         scale_scene(objects, req["scale"])
     seen = set()
@@ -276,6 +388,7 @@ def revise(req, job):
         update(objects[name], item)
     for item in additions:
         create(item)
+    return {"editedParts": [item["name"] for item in changes]} if related else {}
 
 
 def part_record(obj, index):
@@ -305,7 +418,9 @@ def main():
         for item in req["parts"]:
             create(item)
     else:
-        revise(req, job)
+        result.update(revise(req, job))
+        if job["action"] == "part-scope":
+            return result
 
     bpy.context.view_layer.update()
     objects = validate()

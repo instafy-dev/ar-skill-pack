@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "name": "instafy-blender",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "tools": {
     "blender": "4.3.2"
   },
-  "description": "Create editable Blender models, resize or reshape parts, and add new parts in chat.",
+  "description": "Create editable Blender models, edit selected parts and matching assemblies, and undo the last saved change.",
   "skill": "SKILL.md",
   "cli": {
     "entry": "scripts/blender.mjs"
@@ -37,12 +37,22 @@
         "done": "updated the model",
         "role": "outcome",
         "when": "success"
+      },
+      "undo": {
+        "live": "Restoring the previous model",
+        "done": "restored the previous model",
+        "role": "outcome",
+        "when": "success"
       }
     },
     "scene-edit": {
+      "part-scope": {
+        "live": "Checking related parts",
+        "role": "quiet"
+      },
       "change-part": {
-        "live": "Editing the selected part",
-        "done": "edited the selected part",
+        "live": "Editing the selection",
+        "done": "edited the selection",
         "role": "outcome",
         "when": "success"
       },
@@ -54,7 +64,7 @@
       }
     }
   },
-  "files": 11,
-  "bytes": 316677,
-  "tree_sha256": "64e961dbd3918c0e685309dcb9fb132f34fed0fc1247f4017e4f25c6057da2ba"
+  "files": 12,
+  "bytes": 333001,
+  "tree_sha256": "e2050b524f00112e89ce25ae925c7ecefa0e0420f880cc563fbf40c00b242359"
 }
