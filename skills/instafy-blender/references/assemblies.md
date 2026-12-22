@@ -1,0 +1,11 @@
+# Editing related parts
+
+For an explicit request like “make this wheel bigger” or “make all four wheels bigger”, run `scene-edit part-scope INPUT.glb EXPECTED_GIT_BLOB NODE_INDEX` with the verified pick. This reads the saved scene and checks a fresh export. It recognizes stacks of touching, concentric round parts on a horizontal axis and geometrically matching stacks, including mirrored ones. Compare the returned members, positions and count with the request. If the scope is unclear, missing or different, stop and clarify. Never guess a group from names, silently broaden the edit or switch to a whole-model command.
+
+Use `scene-edit change-part` with the same pick and one JSON change. Copy the exact group arrays from the current inspection. The first is the selected assembly. Members are in decreasing diameter order. The following numbers are examples only.
+
+- One assembly, diameter increased 20%, bottom held fixed, use `{"scope":"assembly","groups":[[2,5,8]],"diameterFactor":1.2,"anchor":"bottom"}`. Use `"center"` for a fixed axle. Thickness stays unchanged.
+- For all matching assemblies use `"scope":"matching"` with every returned group in order, including the first. Keep wheels on the ground unless asked otherwise. Check that the enlarged parts remain attached.
+- To color a corresponding member, use the index of the intended member in the first group. For example, if 5 is its rim, `{"scope":"matching","groups":[[2,5,8],[3,6,9]],"memberIndex":5,"color":"#D4AF37"}` colors the two rims. Check the returned editedParts and verify other colors and geometry.
+
+If the next message clearly refers to the copy you just made, use its exact returned GLB path and the new `followUp` blob and nodeIndex only after verifying that copy is current. Inspect it again. A new pick overrides prior intent. If the selection is stale, the view conflicts or the relationship is unclear, ask the person to tap again. Never carry the original index across revisions.

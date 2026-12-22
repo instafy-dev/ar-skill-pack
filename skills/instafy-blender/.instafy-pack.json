@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "name": "instafy-blender",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "tools": {
     "blender": "4.3.2"
   },
-  "description": "Create editable Blender models, change parts or assemblies and undo edits. Ask for missing fit limits or unclear part groups before starting.",
+  "description": "Make editable Blender models from chat or photos, size for AR, change parts or assemblies and undo edits. Clarify missing fit limits and unclear groups.",
   "skill": "SKILL.md",
   "cli": {
     "entry": "scripts/blender.mjs"
@@ -64,7 +64,7 @@
       }
     }
   },
-  "files": 12,
-  "bytes": 334110,
-  "tree_sha256": "80e99790e959d9567e47780215f7dac2ed1c88b5067ebec2901b0236376b8082"
+  "files": 15,
+  "bytes": 342405,
+  "tree_sha256": "18b5254c4a6bc7a08e281b306d4b3725686ec417fdf5e97028edf843ddb590bd"
 }

@@ -78,6 +78,7 @@ export function undo(args, { input, hash, required, fileName, publish }) {
   // carry an edit's selection across revisions or overwrite an original.
   const restored = {
     blender: meta.blender, sizeMmXYZ: meta.sizeMmXYZ, parts: meta.parts,
+    ...(meta.placement ? { placement: meta.placement } : {}),
     blend: { path: stem + ".blend", blob: meta.blend.blob, bytes: blend.length },
     glb: { path: stem + ".glb", blob: meta.glb.blob, bytes: glb.length },
     parentBlob: meta.parentBlob, parentRecordBlob: meta.parentRecordBlob,

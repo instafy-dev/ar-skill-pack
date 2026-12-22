@@ -264,7 +264,7 @@ function selectedPart([action, path, expected, rawIndex, value]) {
     change = { color: value };
   } else {
     change = JSON.parse(input(value, ".json", 64 * 1024));
-    const fields = ["size", "sizeFactor", "shape", "bevel", "center", "rotation", "color"];
+    const fields = ["size", "sizeFactor", "shape", "profile", "bevel", "center", "rotation", "color"];
     required(
       change && typeof change === "object" && !Array.isArray(change) &&
         Object.keys(change).length > 0 &&
@@ -390,12 +390,13 @@ if (args.length === 1 && args[0] === "--pack-dir") {
     "  blend-scene build RECIPE.json OUTPUT",
     "  blend-scene revise SOURCE.blend EXPECTED_GIT_BLOB CHANGES.json OUTPUT",
     "    CHANGES.json can include scale [x,y,z] factors, changes to named parts and add for new parts.",
+    "    Build or revise with placement {axis, mm, basis} for a grounded, proportionally sized AR model.",
     "  blend-scene undo CURRENT.glb EXPECTED_PREVIEW_BLOB EXPECTED_RECORD_BLOB PARENT.glb OUTPUT",
     "    Use the current preview and scene record IDs from the saved revision and an unused output name.",
     "  scene-edit part-scope PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX",
     "    Inspect related parts before an explicit assembly or matching-set edit. See SKILL.md.",
     "  scene-edit change-part PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX CHANGE.json OUTPUT",
-    "    CHANGE.json edits just this part. Use size in mm or sizeFactor, shape, bevel, center, rotation or color. Omit name.",
+    "    CHANGE.json edits just this part. Use size in mm or sizeFactor, shape, profile, bevel, center, rotation or color. Omit name.",
     "  scene-edit recolor-part PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX '#RRGGBB' OUTPUT",
     "For a trusted Linux space import, use node .agents/skills/instafy-blender/scripts/blender.mjs --project-cache before the action to allow verified Debian downloads.",
     "See SKILL.md and examples/ inside the directory printed by --pack-dir.",
