@@ -1,6 +1,7 @@
 ---
 name: instafy-blender
 description: Make editable Blender models from chat or reference photos and size them for horizontal AR previews. Use for Blender requests and follow-ups to resize a model, reshape or recolor a selected or named part, round edges, edit matching assemblies, add parts or undo the last change to a trusted scene from this skill. Ask for missing fit limits and clarify unspecified groups before acting.
+routing_keywords: Blender, editable 3D model, editable scene, 3D model from a photo, turned part, round the edges, scene-edit, blend-scene
 ---
 
 # Instafy Blender
