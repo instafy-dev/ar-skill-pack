@@ -12,6 +12,14 @@ For an existing scan, try “Make the whole arch 120 mm wide. Keep its height an
 
 You can leave a returned link unopened and ask “Make the copy you just made 95 cm wide.” Every write reports the new file’s `path` and `blob` (full Git blob ID). Carry the pair forward to check that exact version. A selected part on the original stays with that version. Tap a part again to target it on the copy.
 
+## Choosing the 3D tool
+
+Search **Connect a tool** for **Instafy AR** to install the offline exporter in a space.
+Its entry point is `scripts/ar.mjs` inside the imported folder. Search for **Blender** to
+see whether the selected machine already provides the editable scene tools. Both produce
+files that open directly in the model viewer. Camera permission stays with the device.
+The exported model can also be an asset on a website without bundling either tool.
+
 ## Editable Blender models
 
 On a worker that lists **Instafy Blender** under included skills, ask “Make a little radio in Blender with a cream tuning dial.” Open the returned GLB in Studio. Ask “Make just the dial teal.” Keep each preview, editable Blender file and scene record together so you can return to either version later. Use View in AR on a compatible device.

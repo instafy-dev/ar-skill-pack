@@ -10,6 +10,10 @@ test("importing the skill does not declare a setup job before the first Blender 
   const guide = readFileSync(new URL("../skills/instafy-blender/SKILL.md", import.meta.url), "utf8");
   // Instafy runs the Getting started section immediately on an import with --start.
   assert.doesNotMatch(guide, /^## Getting started\s*$/im);
+  const keywords = guide.split("\n---\n", 1)[0].match(/^routing_keywords: (.+)$/m)?.[1].split(/,\s*/);
+  for (const phrase of ["editable 3D model", "3D model from a photo", "turned part", "scene-edit", "blend-scene"]) {
+    assert.ok(keywords?.includes(phrase), `Missing routing keyword: ${phrase}`);
+  }
   assert.match(guide, /blender\.mjs --project-cache build/);
 });
 
