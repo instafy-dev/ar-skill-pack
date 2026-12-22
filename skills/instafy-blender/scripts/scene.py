@@ -76,19 +76,58 @@ def update(obj, item):
         paint(obj, item["color"])
 
 
-def primitive(mesh, shape, size):
+def turned(bm, profile, size):
+    # Leave several float32 steps between rings, including after centering.
+    minimum = 2**-20
+    check(isinstance(profile, list) and 2 <= len(profile) <= 16 and
+          all(isinstance(p, list) and len(p) == 2 and
+              type(p[0]) in (int, float) and 0 <= p[0] <= 1 and
+              type(p[1]) in (int, float) and minimum <= p[1] <= 1 for p in profile),
+          "Use a turned profile of 2 to 16 [height, diameter] pairs with positive diameters up to 1.")
+    check(profile[0][0] == 0 and profile[-1][0] == 1 and
+          all(b[0] - a[0] >= minimum for a, b in zip(profile, profile[1:])) and
+          max(d for _, d in profile) == 1,
+          "Profile heights must increase from 0 to 1 with distinct rings. The widest diameter must be 1.")
+
+    x, y, z = size
+    angles = [i * math.tau / 64 for i in range(64)]
+    ellipse = [(x * math.cos(a) / 2, y * math.sin(a) / 2) for a in angles]
+    previous = None
+    for height, diameter in profile:
+        ring = [bm.verts.new((u * diameter, v * diameter, z * (height - .5))) for u, v in ellipse]
+        if previous is None:
+            bm.faces.new(ring[::-1])
+        else:
+            # Share the seam and cap vertices. Wind the sides outwards and
+            # smooth the curved surface while keeping both end faces flat.
+            for i in range(len(ring)):
+                bm.faces.new((previous[i-1], previous[i], ring[i], ring[i-1])).smooth = True
+        previous = ring
+    bm.faces.new(previous)
+    bm.normal_update()
+
+
+def primitive(mesh, item, size):
     # Replace only the explicitly requested geometry. Keep the same object,
     # its material slots, transform and live modifiers.
-    check(shape in ("box", "cylinder"), "Choose box or cylinder.")
+    shape = item.get("shape")
+    check(("profile" in item) == (shape == "turned"), "Supply shape turned and profile together.")
+    check(shape in ("box", "cylinder", "turned"), "Choose box, cylinder or turned.")
     matrix = Matrix.Diagonal(Vector(size)).to_4x4()
     bm = bmesh.new()
     try:
         if shape == "box":
             bmesh.ops.create_cube(bm, size=1, matrix=matrix)
-        else:
+        elif shape == "cylinder":
             bmesh.ops.create_cone(bm, segments=64, radius1=.5, radius2=.5,
                                   depth=1, cap_ends=True, cap_tris=False, matrix=matrix)
+        else:
+            turned(bm, item["profile"], size)
         bm.to_mesh(mesh)
+        if shape == "turned":
+            mesh["_instafy_turned"] = True
+        elif "_instafy_turned" in mesh:
+            del mesh["_instafy_turned"]
     finally:
         bm.free()
 
@@ -126,16 +165,26 @@ def set_bevel(obj, item, limit):
             obj.modifiers.new("Face normals", "WEIGHTED_NORMAL")
 
 
+def finish_geometry(obj, item, size):
+    # A bevel can cut past a narrow neck or across closely spaced rings.
+    # Require explicit removal when changing a rounded part to a turned one.
+    if obj.data.get("_instafy_turned"):
+        check(item.get("bevel", 0) == 0 and ("bevel" in item or not any(
+            m.type == "BEVEL" and m.width for m in obj.modifiers)),
+            "Use bevel 0 on turned parts. Shape the outline with profile rings.")
+    set_bevel(obj, item, min(size))
+
+
 def create(item):
-    fields(item, ["name", "shape", "size", "center", "color"], ["rotation", "bevel"])
+    fields(item, ["name", "shape", "size", "center", "color"], ["rotation", "bevel", "profile"])
     name = label(item["name"])
     check(name not in bpy.data.objects, "Each part needs a different name.")
     size = vector(item["size"], 0.1, 10000)
     obj = bpy.data.objects.new(name, bpy.data.meshes.new(name))
     bpy.context.scene.collection.objects.link(obj)
-    primitive(obj.data, item["shape"], size)
+    primitive(obj.data, item, size)
     update(obj, item)
-    set_bevel(obj, item, min(size))
+    finish_geometry(obj, item, size)
 
 
 def reshape(obj, item):
@@ -156,17 +205,17 @@ def reshape(obj, item):
     if "bevel" in item:
         obj.scale = (1, 1, 1)
     target = [d / s for d, s in zip(size, obj.scale)]
-    if "shape" in item:
-        primitive(obj.data, item["shape"], target)
+    if "shape" in item or "profile" in item:
+        primitive(obj.data, item, target)
     else:
         ratio = Vector([d / old for d, old in zip(target, raw)])
         obj.data.transform(Matrix.Diagonal(ratio).to_4x4())
-    set_bevel(obj, item, min(target))
+    finish_geometry(obj, item, target)
 
 
-def scale_scene(objects, values):
+def scale_scene(objects, values, anchored=False):
     world = Matrix.Diagonal(Vector(factors(values)))
-    center = Vector([(a + b) / 2 for a, b in bounds(objects)])
+    center = Vector((0, 0, 0)) if anchored else Vector([(a + b) / 2 for a, b in bounds(objects)])
     for obj in objects.values():
         # A world-axis stretch can be a different local-axis stretch on
         # each part (for example a dial turned 90 degrees).
@@ -348,17 +397,62 @@ def bounds(objects):
     return limits
 
 
+PLACEMENT = "_instafy_placement"
+
+
+def place(objects, req):
+    # Store only the reference in the editable scene. A later edit can change
+    # the outer extent without changing what the person originally measured.
+    scene = bpy.context.scene
+    first = PLACEMENT not in scene
+    explicit = "placement" in req
+    limits = bounds(objects)
+    if first and not explicit:
+        return limits, {}
+    ref = req["placement"] if explicit else json.loads(scene[PLACEMENT])
+    fields(ref, ["axis", "mm", "basis"])
+    axes = ("width", "depth", "height")
+    check(ref["axis"] in axes and ref["basis"] in ("measured", "target", "estimate"),
+          "Use width, depth or height and a measured, target or estimate basis.")
+    axis = axes.index(ref["axis"])
+    mm = number(ref["mm"], .1, 10000)
+    if explicit:
+        # Only the initial placement centers the footprint. A new handle on
+        # one side must not cause the object to slide on subsequent edits.
+        shift = Vector([(a+b)/2 if first else 0 for a, b in limits[:2]] + [limits[2][0]])
+        for obj in objects.values():
+            obj.location -= shift
+        bpy.context.view_layer.update()
+        low, high = limits[axis]
+        ratio = mm / (1000 * (high-low))
+        # Float32 mesh bounds can put an exact limit just outside the range.
+        limit = min(100, max(.01, ratio))
+        if math.isclose(ratio, limit, rel_tol=1e-6):
+            ratio = limit
+        scale_scene(objects, [ratio] * 3, anchored=True)
+        limits = bounds(objects)
+        scene[PLACEMENT] = json.dumps(ref)
+    # A part-only edit must never translate the other parts to compensate.
+    check(abs(limits[2][0]) <= 1e-6,
+          "Keep the lowest point on the ground. Adjust the edited center or explicitly place the whole model.")
+    low, high = limits[axis]
+    matches = abs((high-low)*1000 - mm) <= .001
+    check(not explicit or matches, "Could not match the requested outer dimension.")
+    return limits, {"placement": {**ref, "matchesReference": matches}}
+
+
 def revise(req, job):
     related = "selection" in job and isinstance(req, dict) and "related" in req
     if related:
         fields(req, ["related"])
     else:
-        fields(req, [], ["changes", "add", "scale"])
+        fields(req, [], ["changes", "add", "scale", "placement"])
+        check("scale" not in req or "placement" not in req, "Choose either scale or placement.")
     changes = req.get("changes", [])
     additions = req.get("add", [])
     check(isinstance(changes, list) and len(changes) <= 96, "Use up to 96 changes.")
-    check(isinstance(additions, list) and (related or "changes" in req or additions or "scale" in req),
-          "Provide changes, scale or a list of parts to add.")
+    check(isinstance(additions, list) and (related or "changes" in req or additions or "scale" in req or "placement" in req),
+          "Provide changes, scale, placement or a list of parts to add.")
     bpy.ops.wm.open_mainfile(filepath=str(WORK / "source.blend"), load_ui=False, use_scripts=False)
     objects = validate()
     check(len(objects) + len(additions) <= 96, "Use at most 96 parts including additions.")
@@ -375,9 +469,9 @@ def revise(req, job):
             check(set(req) == {"changes"} and len(changes) == 1 and isinstance(changes[0], dict)
                   and changes[0].get("name") == selection["name"], "Edit only the selected part.")
     if "scale" in req:
-        scale_scene(objects, req["scale"])
+        scale_scene(objects, req["scale"], anchored=PLACEMENT in bpy.context.scene)
     seen = set()
-    geometry = {"size", "sizeFactor", "shape", "bevel"}
+    geometry = {"size", "sizeFactor", "shape", "bevel", "profile"}
     for item in changes:
         fields(item, ["name"], ["center", "rotation", "color", *geometry])
         name = label(item["name"])
@@ -409,7 +503,7 @@ def main():
         return {**result, "background": bpy.app.background, "glb": True}
     req = job["request"]
     if job["action"] == "build":
-        fields(req, ["parts"])
+        fields(req, ["parts"], ["placement"])
         check(isinstance(req["parts"], list) and 1 <= len(req["parts"]) <= 96, "Use 1 to 96 parts.")
         bpy.ops.wm.read_factory_settings(use_empty=True)
         units = bpy.context.scene.unit_settings
@@ -424,7 +518,9 @@ def main():
 
     bpy.context.view_layer.update()
     objects = validate()
-    result["sizeMmXYZ"] = [round((b-a)*1000, 4) for a, b in bounds(objects)]
+    limits, placement = place(objects, req)
+    result.update(placement)
+    result["sizeMmXYZ"] = [round((b-a)*1000, 4) for a, b in limits]
     bpy.ops.object.select_all(action="DESELECT")
     bpy.context.preferences.filepaths.save_version = 0
     check("FINISHED" in bpy.ops.wm.save_as_mainfile(filepath=str(WORK / "scene.blend"), compress=True),

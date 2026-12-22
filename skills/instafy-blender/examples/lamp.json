@@ -1,0 +1,10 @@
+{
+  "placement": {"axis": "height", "mm": 450, "basis": "target"},
+  "parts": [
+    {"name": "Foot", "shape": "cylinder", "size": [100, 100, 10], "center": [0, 0, 5], "color": "#603F28", "bevel": 2},
+    {"name": "Stem", "shape": "turned", "size": [70, 70, 170], "center": [0, 0, 95], "color": "#955B3C",
+      "profile": [[0, 0.6], [0.08, 0.92], [0.18, 1], [0.28, 0.94], [0.6, 0.36], [0.8, 0.26], [1, 0.33]]},
+    {"name": "Shade", "shape": "turned", "size": [160, 160, 120], "center": [0, 0, 240], "color": "#F5E5C5",
+      "profile": [[0, 1], [1, 0.6]]}
+  ]
+}

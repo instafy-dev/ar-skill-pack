@@ -57,6 +57,84 @@ function preview(file, meta) {
     }];
   }));
 }
+test("a photo reference scales the whole model, survives edits, corrects and undoes", (t) => {
+  const { run, bad, file, put } = fixture(t);
+  const lamp = JSON.parse(read(join(skill, "examples/lamp.json")));
+  // The initial recipe can be offset, with proportions in rough units.
+  for (const part of lamp.parts) part.center = part.center.map((n, i) => n + [50, -20, -40][i]);
+  put("lamp.json", lamp);
+  const a = run("build", "lamp.json", "lamp");
+  assert.deepEqual(a.sizeMmXYZ, [240, 240, 450]);
+  assert.deepEqual(a.placement, { ...lamp.placement, matchesReference: true });
+  const piece = (m, name) => m.parts.find(p => p.name === name);
+  assert.deepEqual(piece(a, "Foot").center, [0, 0, 7.5]);
+  const shade = piece(a, "Shade");
+  put("shade.json", { shape: "cylinder", color: "#008C87" });
+  const b = run("change-part", a.glb.path, a.glb.blob, String(shade.nodeIndex), "shade.json", "teal");
+  assert.deepEqual(b.placement, a.placement);
+  assert.deepEqual(piece(b, "Foot"), piece(a, "Foot"));
+  assert.notDeepEqual(preview(file, b).Shade, preview(file, a).Shade);
+  const revise = (m, request, out) => {
+    put("edit.json", request);
+    return run("revise", m.blend.path, m.blend.blob, "edit.json", out);
+  };
+  const placement = { axis: "height", mm: 360, basis: "measured" };
+  const c = revise(b, { placement }, "corrected");
+  assert.deepEqual(c.placement, { ...placement, matchesReference: true });
+  assert.deepEqual(c.sizeMmXYZ, [192, 192, 360]);
+  assert.deepEqual(piece(c, "Foot").center, [0, 0, 6]);
+  assert.deepEqual(preview(file, c), preview(file, b));
+  const d = revise(c, { scale: [1, 1, 2] }, "double");
+  assert.equal(d.placement.matchesReference, false);
+  assert.deepEqual(piece(d, "Foot").center, [0, 0, 12]);
+  const restored = run("undo", d.glb.path, d.glb.blob, id(read(file("double.scene.json"))), c.glb.path, "undo");
+  assert.deepEqual(restored.placement, c.placement);
+  assert.equal(restored.blend.blob, c.blend.blob);
+  const e = revise(restored, { changes: [{ name: "Shade", center: [50, 0, 288] }] }, "offset");
+  assert.deepEqual(piece(e, "Foot"), piece(c, "Foot"));
+  assert.deepEqual(e.placement, c.placement);
+  const f = revise(e, { placement: { axis: "width", mm: 412, basis: "estimate" } }, "wide");
+  assert.deepEqual(piece(f, "Foot").center, [0, 0, 12]);
+  assert.deepEqual(f.sizeMmXYZ, [412, 384, 720]);
+  put("lift.json", { center: [0, 0, 50] });
+  bad(["change-part", e.glb.path, e.glb.blob, String(piece(e, "Foot").nodeIndex),
+    "lift.json", "lift"], /ground/);
+  assert(!existsSync(file("lift.glb")));
+});
+
+test("placement measures evaluated bounds after edits and rejects ambiguous or invalid references", (t) => {
+  const { run, bad, file, put } = fixture(t);
+  const parts = [{ name: "Frame", shape: "box", size: [80, 60, 10], center: [10, 0, 50],
+    rotation: [45, 0, 0], bevel: 1, color: "#FFFFFF" }];
+  put("legacy.json", { parts });
+  const a = run("build", "legacy.json", "legacy");
+  assert.equal(a.placement, undefined);
+  assert.equal(a.parts[0].center[2], 50);
+  const placement = { axis: "depth", mm: 200, basis: "estimate" };
+  put("depth.json", { changes: [{ name: "Frame", size: [80, 80, 20] }], placement });
+  const b = run("revise", a.blend.path, a.blend.blob, "depth.json", "depth");
+  assert(Math.abs(b.sizeMmXYZ[1] - 200) < .001);
+  assert(Math.abs(b.parts[0].center[2] - 100) < .001);
+  assert.deepEqual(b.placement, { ...placement, matchesReference: true });
+  for (const wrong of [{ axis: "Z" }, { basis: "known" }, { mm: true }, { mm: 0 }, { mm: 10001 }, { path: "photo.jpg" }]) {
+    put("bad.json", { parts, placement: { ...placement, ...wrong } });
+    bad(["build", "bad.json", "bad"], /fields|basis|range/);
+  }
+  put("bad.json", { placement, scale: [2, 2, 2] });
+  bad(["revise", a.blend.path, a.blend.blob, "bad.json", "bad"], /either scale or placement/);
+  assert(!existsSync(file("bad.blend")));
+});
+
+test("placement accepts exact scale limits despite float32 conversion", (t) => {
+  const { run, put } = fixture(t);
+  for (const [size, mm] of [[10, 1000], [100, 1]]) {
+    put("limit.json", { placement: { axis: "height", mm, basis: "target" },
+      parts: [{ name: "Block", shape: "box", size: [size, size, size], center: [0, 0, 0], color: "#FFFFFF" }] });
+    const m = run("build", "limit.json", "block" + size);
+    assert.deepEqual(m.sizeMmXYZ, [mm, mm, mm]);
+  }
+});
+
 test("setup reports a missing installation and refuses a workspace executable", (t) => {
   const { call, file } = fixture(t);
   copyFileSync(process.execPath, file("blender"));
@@ -313,4 +391,116 @@ test("the picked assembly, its matching set and one repeated member have separat
   }
   assert(!existsSync(file("bad.blend")));
   assert.equal(id(read(file(original.glb.path))), original.glb.blob);
+});
+
+test("a turned profile exports one closed, outward-facing mesh at the requested diameters", (t) => {
+  const { run, file, put } = fixture(t);
+  const stem = {
+    name: "Stem", shape: "turned", profile: [[0, .5], [.25, 1], [.75, .4], [1, .6]],
+    size: [80, 60, 120], center: [0, 0, 60], color: "#995544",
+  };
+  put("stem.json", { parts: [stem] });
+  const result = run("build", "stem.json", "stem");
+  assert.deepEqual(result.sizeMmXYZ, stem.size);
+  assert.equal(result.parts.length, 1);
+  assert.deepEqual(result.parts[0].center, stem.center);
+
+  // Check the actual triangle winding, including both caps. glTF uses Y up.
+  const data = read(file(result.glb.path));
+  const end = 20 + data.readUInt32LE(12);
+  const doc = JSON.parse(data.subarray(20, end));
+  const primitive = doc.meshes[0].primitives[0];
+  const values = (id, width, readValue) => {
+    const a = doc.accessors[id], view = doc.bufferViews[a.bufferView];
+    const start = end + 8 + (view.byteOffset || 0) + (a.byteOffset || 0);
+    return Array.from({ length: a.count }, (_, i) => readValue(start + i * (view.byteStride || width)));
+  };
+  const points = values(primitive.attributes.POSITION, 12, (p) => [0, 4, 8].map(i => data.readFloatLE(p + i)));
+  assert.equal(doc.accessors[primitive.indices].componentType, 5123);
+  const indices = values(primitive.indices, 2, (p) => data.readUInt16LE(p));
+  const rings = new Map(stem.profile.map(([h, d]) => [(h - .5) * 120, d]));
+  assert.equal(indices.length, 6 * (64 * rings.size - 2));
+  assert.deepEqual(new Set(points.map(([, y]) => Math.round(y * 1000))), new Set(rings.keys()));
+  for (const [x, y, z] of points) {
+    const diameter = Math.hypot(x / .04, z / .03);
+    assert(Math.abs(y * 1000 - Math.round(y * 1000)) < 1e-5);
+    assert(Math.abs(diameter - rings.get(Math.round(y * 1000))) < 1e-6);
+  }
+  // The exporter splits cap normals. Match directed edges by position.
+  const edges = new Set();
+  for (let i = 0; i < indices.length; i += 3) {
+    const [a, b, c] = indices.slice(i, i + 3).map(j => points[j]);
+    const [u, v, w] = b.map((x, j) => x - a[j]);
+    const [p, q, r] = c.map((x, j) => x - a[j]);
+    if (v === 0 && q === 0) assert((w * p - u * r) * a[1] > 0);
+    else assert((v * r - w * q) * a[0] + (u * q - v * p) * a[2] > 0);
+    for (const [from, to] of [[a, b], [b, c], [c, a]]) edges.add(from + "/" + to);
+  }
+  assert.equal(edges.size, indices.length);
+  for (const edge of edges) assert(edges.has(edge.split("/").reverse().join("/")));
+
+  const profile = Array.from({ length: 16 }, (_, i) => [i / 15, i % 2 ? 1 : .5]);
+  const size = [.1, .1, 10000];
+  put("edit.json", { changes: [{ name: stem.name, shape: "turned", profile, size }] });
+  const changed = run("revise", result.blend.path, result.blend.blob, "edit.json", "tall");
+  assert.deepEqual(changed.sizeMmXYZ, size);
+  assert.equal(preview(file, changed).Stem.indices, 6 * (64 * 16 - 2));
+});
+
+test("turned parts support selection, profile replacement, resizing and recoloring", (t) => {
+  const { run, bad, file, put } = fixture(t);
+  const base = { name: "Base", shape: "box", size: [80, 60, 8], center: [0, 0, 4], color: "#315966" };
+  const stem = { ...base, name: "Stem", size: [20, 20, 120], center: [0, 0, 68], bevel: 1 };
+  put("design.json", { parts: [base, stem] });
+  const original = run("build", "design.json", "lamp");
+  const pick = (m) => [m.glb.path, m.glb.blob, String(m.parts.find(p => p.name === "Stem").nodeIndex)];
+  const change = (m, edit, output) => {
+    put("edit.json", edit);
+    return run("change-part", ...pick(m), "edit.json", output);
+  };
+  const shape = { shape: "turned", profile: [[0, 1], [.5, .4], [1, .8]] };
+  put("edit.json", shape);
+  bad(["change-part", ...pick(original), "edit.json", "bad"], /bevel/i);
+  const turned = change(original, { ...shape, bevel: 0 }, "turned");
+  const before = preview(file, turned);
+  assert.deepEqual(before.Stem.color, preview(file, original).Stem.color);
+  const resized = change(turned, { sizeFactor: [1.5, 1, 2] }, "resized");
+  assert.deepEqual(resized.parts.find(p => p.name === "Stem").size, [30, 20, 240]);
+  assert.deepEqual(preview(file, resized), before);
+  const colored = run("recolor-part", ...pick(resized), "#00abcd", "colored");
+  assert.deepEqual(colored.parts, resized.parts);
+  assert.notDeepEqual(preview(file, colored).Stem.color, before.Stem.color);
+  put("edit.json", { bevel: 1 });
+  bad(["change-part", ...pick(colored), "edit.json", "bad"], /bevel/i);
+  put("edit.json", { profile: shape.profile });
+  bad(["change-part", ...pick(colored), "edit.json", "bad"], /profile/i);
+  const tapered = change(colored, { shape: "turned", profile: [[0, 1], [1, .2]] }, "tapered");
+  assert.deepEqual(tapered.parts, colored.parts);
+  assert(preview(file, tapered).Stem.indices < before.Stem.indices);
+  const box = change(tapered, { shape: "box", bevel: 1 }, "box");
+  assert.deepEqual(preview(file, box).Base, before.Base);
+  assert.deepEqual(preview(file, box).Stem.color, preview(file, colored).Stem.color);
+  assert.equal(id(read(file(original.blend.path))), original.blend.blob);
+});
+
+test("turned profiles reject mismatched fields, collapsed rings, bad ranges and excess detail", (t) => {
+  const { bad, file, put } = fixture(t);
+  const stem = {
+    name: "Leg", shape: "turned", size: [30, 40, 120], center: [0, 0, 60], color: "#995544",
+  };
+  for (const profile of [
+    undefined, null, [[0, 1]], [[0, 1], [1]], [[0, 1], [1, true]],
+    [[.1, 1], [1, .5]], [[0, 1], [.9, .5]], [[0, .8], [1, .5]],
+    [[0, 1], [.6, .3], [.5, 1], [1, 1]], [[0, 1], [1 - 1e-12, .5], [1, 1]],
+    [[0, 1], [1, 0]], [[0, 1], [1, 1e-15]], [[0, 1], [1, 1.01]],
+    Array.from({ length: 17 }, (_, i) => [i / 16, 1]),
+  ]) {
+    put("bad.json", { parts: [{ ...stem, profile }] });
+    bad(["build", "bad.json", "bad"], /profile/i);
+  }
+  for (const edit of [{ shape: "box" }, { shape: "cylinder" }, { bevel: .5 }]) {
+    put("bad.json", { parts: [{ ...stem, profile: [[0, 1], [1, .5]], ...edit }] });
+    bad(["build", "bad.json", "bad"], /profile|bevel/i);
+  }
+  for (const ext of ["blend", "glb", "scene.json"]) assert(!existsSync(file("bad." + ext)));
 });

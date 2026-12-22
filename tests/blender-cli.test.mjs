@@ -13,6 +13,16 @@ test("importing the skill does not declare a setup job before the first Blender 
   assert.match(guide, /blender\.mjs --project-cache build/);
 });
 
+test("the managed skill fits in an Instafy space with its runtime note and marker", () => {
+  const skill = new URL("../skills/instafy-blender/", import.meta.url);
+  const guide = readFileSync(new URL("SKILL.md", skill), "utf8");
+  // runtime_pack_files.rs skips the entire space skill above 12,000 bytes.
+  assert(Buffer.byteLength(guide) + 512 <= 12000);
+  for (const [, path] of guide.matchAll(/`(references\/[a-z-]+\.md)`/g)) {
+    assert(readFileSync(new URL(path, skill), "utf8").length);
+  }
+});
+
 test("the runtime can discover the Blender CLI without a tool or a working cache", (t) => {
   const skill = realpathSync(fileURLToPath(new URL("../skills/instafy-blender", import.meta.url)));
   const cwd = mkdtempSync(join(tmpdir(), "blender-help-"));
