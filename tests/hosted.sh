@@ -98,10 +98,31 @@ worker second none undo rounded.glb "$(git hash-object "$tmp/second/rounded.glb"
 cmp "$tmp/second/restored.glb" "$tmp/second/wider.glb"
 cmp "$tmp/second/restored.blend" "$tmp/second/wider.blend"
 
+# Two measured dimensions, missed joints and a correction on a fresh worker.
+python3 - "$tmp/first/design.json" <<'PY'
+import json, sys
+with open("skills/instafy-blender/examples/lamp.json") as f:
+    lamp = json.load(f)
+lamp["placement"]["fixedMm"] = {"depth": 192}
+lamp["parts"][1]["size"][2] -= 4
+with open(sys.argv[1], "w") as f:
+    json.dump(lamp, f)
+PY
+worker first none build design.json lamp
+cp "$tmp/first"/lamp.{blend,glb,scene.json} "$tmp/second/"
+cat >"$tmp/second/close.json" <<'JSON'
+{
+  "changes": [{"name": "Stem", "size": [105,84,255], "color":"#008c87"}],
+  "placement": {"axis":"height","mm":480,"basis":"measured"}
+}
+JSON
+worker second none revise lamp.blend "$(git hash-object "$tmp/first/lamp.blend")" close.json lamp2
+
 python3 - "$tmp" <<'PY'
 import hashlib
 import json
 import os
+import struct
 import sys
 from pathlib import Path
 
@@ -128,7 +149,7 @@ def check(worker, stem, cache, count):
         assert result[ext]["blob"] == hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
     return result
 
-def meshes(name):
+def meshes(name, bounds=None):
     data = Path(name).read_bytes()
     assert data[:4] == b"glTF" and data[16:20] == b"JSON"
     doc = json.loads(data[20:20 + int.from_bytes(data[12:16], "little")])
@@ -137,8 +158,20 @@ def meshes(name):
         mesh = doc["meshes"][node["mesh"]]
         primitive = mesh["primitives"][0]
         material = doc["materials"][primitive["material"]]
-        out[node["name"]] = (material["pbrMetallicRoughness"]["baseColorFactor"],
-                             doc["accessors"][primitive["indices"]]["count"])
+        pbr = material["pbrMetallicRoughness"]
+        out[node["name"]] = (pbr["baseColorFactor"], doc["accessors"][primitive["indices"]]["count"],
+                             round(pbr.get("metallicFactor", 1), 4), round(pbr.get("roughnessFactor", 1), 4))
+        if bounds is not None:
+            # Decode real vertex positions for this unrotated, flat scene. glTF uses Y up.
+            assert "matrix" not in node and "rotation" not in node and "children" not in node
+            acc = doc["accessors"][primitive["attributes"]["POSITION"]]
+            view = doc["bufferViews"][acc["bufferView"]]
+            start = 28 + int.from_bytes(data[12:16], "little") + view.get("byteOffset", 0) + acc.get("byteOffset", 0)
+            vertices = [struct.unpack_from("<fff", data, start + i * view.get("byteStride", 12))
+                        for i in range(acc["count"])]
+            bounds[node["name"]] = [
+                (min(axis)*s+t, max(axis)*s+t)
+                for axis, s, t in zip(zip(*vertices), node.get("scale", [1]*3), node.get("translation", [0]*3))]
     return out
 
 first = check("first", "radio", "miss", 50)
@@ -166,6 +199,23 @@ box, cylinder = wide_meshes.pop("Stand"), round_meshes.pop("Stand")
 assert box[0] == cylinder[0] and box[1] == 36 < cylinder[1]
 assert wide_meshes == round_meshes
 assert all(after[name][0] == wide_meshes[name][0] for name in after)
+lamp = check("first", "lamp", "hit", 3)
+fixed = check("second", "lamp2", "hit", 3)
+assert lamp["sizeMmXYZ"] == [240, 192, 450]
+assert lamp["connections"]["components"] == 3
+assert [round(g["mm"], 3) for g in lamp["connections"]["gaps"]] == [3, 3]
+assert fixed["sizeMmXYZ"] == [256, 192, 480]
+assert fixed["connections"]["expectedJoints"] == 2 and fixed["connections"]["gaps"] == []
+assert fixed["connections"]["components"] == 1
+stems = []
+for name, dimensions, gap in [("first/lamp.glb", [240, 450, 192], 3), ("second/lamp2.glb", [256, 480, 192], 0)]:
+    bounds = {}
+    stems.append(meshes(name, bounds)["Stem"])
+    assert [round((max(hi)-min(lo))*1000, 3) for lo, hi in map(zip, *bounds.values())] == dimensions
+    foot, stem, shade = [bounds[key][1] for key in ("Foot", "Stem", "Shade")]
+    assert round(foot[0]*1000, 3) == 0
+    assert round((stem[0]-foot[1])*1000, 3) == round((shade[0]-stem[1])*1000, 3) == gap
+assert stems[0][0] != stems[1][0] and stems[0][2:] == stems[1][2:] == (0.9, 0.32)
 for suffix in ("blend", "glb", "scene.json"):
     name = "radio." + suffix
     assert Path("first", name).read_bytes() == Path("second", name).read_bytes()

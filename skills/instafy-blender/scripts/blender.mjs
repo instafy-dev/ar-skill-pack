@@ -281,7 +281,7 @@ function selectedPart(args) {
     change = { color: value };
   } else {
     change = JSON.parse(input(value, ".json", 64 * 1024));
-    const fields = ["size", "sizeFactor", "shape", "profile", "bevel", "center", "rotation", "color"];
+    const fields = ["size", "sizeFactor", "shape", "profile", "bevel", "center", "rotation", "color", "metallic", "roughness"];
     required(
       change && typeof change === "object" && !Array.isArray(change) &&
         Object.keys(change).length > 0 &&
@@ -418,6 +418,7 @@ if (args.length === 1 && args[0] === "--pack-dir") {
     "  blend-scene revise SOURCE.blend EXPECTED_GIT_BLOB CHANGES.json OUTPUT",
     "    CHANGES.json can include scale [x,y,z] factors, changes to named parts and add for new parts.",
     "    Build or revise with placement {axis, mm, basis} for a grounded, proportionally sized AR model.",
+    "    Use placement.fixedMm for additional absolute dimensions. See references/photo.md for joints and finishes.",
     "  blend-scene undo CURRENT.glb EXPECTED_PREVIEW_BLOB EXPECTED_RECORD_BLOB PARENT.glb OUTPUT",
     "    Use the current preview and scene record IDs from the saved revision and an unused output name.",
     "  scene-edit part-scope PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX",
@@ -426,7 +427,7 @@ if (args.length === 1 && args[0] === "--pack-dir") {
     "    Omit OUTPUT to inspect untouched matches. Confirm their groups before repeating the last assembly resize.",
     "    For an older save without a follow-up pick, only inspection accepts from-record in place of NODE_INDEX.",
     "  scene-edit change-part PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX CHANGE.json OUTPUT",
-    "    CHANGE.json edits just this part. Use size in mm or sizeFactor, shape, profile, bevel, center, rotation or color. Omit name.",
+    "    CHANGE.json edits just this part. Use size in mm or sizeFactor, shape, profile, bevel, center, rotation, color, metallic or roughness. Omit name.",
     "  scene-edit recolor-part PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX '#RRGGBB' OUTPUT",
     "For a trusted Linux space import, use node .agents/skills/instafy-blender/scripts/blender.mjs --project-cache before the action to allow verified Debian downloads.",
     "See SKILL.md and examples/ inside the directory printed by --pack-dir.",

@@ -1,5 +1,6 @@
 """Blender background worker for Instafy's static, single-scene model format."""
 import hashlib
+import heapq
 import json
 import math
 from pathlib import Path
@@ -9,6 +10,8 @@ import struct
 import bmesh
 import bpy
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
+from mathutils.geometry import intersect_line_line
 
 WORK = Path.cwd()
 
@@ -50,18 +53,47 @@ def label(name):
     return name
 
 
-def paint(obj, color):
-    check(isinstance(color, str) and re.fullmatch(r"#[a-fA-F0-9]{6}", color), "Use #RRGGBB colors.")
+FINISH = {"color", "roughness", "metallic"}
+
+
+def paint(obj, item):
     def linear(n):
         v = int(n, 16) / 255
         return v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4
-    rgba = tuple(linear(color[i:i+2]) for i in (1, 3, 5)) + (1.0,)
-    mat = bpy.data.materials.new(name=obj.name + " finish")
-    mat.diffuse_color = rgba
-    mat.use_nodes = True
-    shader = mat.node_tree.nodes.get("Principled BSDF")
-    shader.inputs["Base Color"].default_value = rgba
-    shader.inputs["Roughness"].default_value = 0.39
+    # A material can be shared after a manual save. Never repaint its other users.
+    previous = obj.active_material
+    check(previous is not None or "color" in item, "Set a color when creating a new material.")
+    mat = previous.copy() if previous else bpy.data.materials.new(name=obj.name + " finish")
+    if not previous:
+        mat.use_nodes = True
+    shader = None
+    if mat.use_nodes:
+        # A manual save may leave the original node disconnected, or renamed.
+        outputs = [n for n in mat.node_tree.nodes if n.type == "OUTPUT_MATERIAL" and n.is_active_output]
+        check(len(outputs) == 1 and outputs[0].target == "ALL" and not outputs[0].mute,
+              "Use one active Material Output for all renderers.")
+        links = outputs[0].inputs["Surface"].links
+        check(len(links) == 1 and not links[0].is_muted and links[0].from_node.type == "BSDF_PRINCIPLED"
+              and not links[0].from_node.mute, "Connect a Principled BSDF directly to Surface.")
+        shader = links[0].from_node
+        for key in FINISH.intersection(item):
+            socket = shader.inputs.get("Base Color" if key == "color" else key.title())
+            check(socket is not None and not socket.is_linked, "Use unlinked solid material inputs.")
+    if "color" in item:
+        color = item["color"]
+        check(isinstance(color, str) and re.fullmatch(r"#[a-fA-F0-9]{6}", color), "Use #RRGGBB colors.")
+        rgba = tuple(linear(color[i:i+2]) for i in (1, 3, 5)) + (1.0,)
+        mat.diffuse_color = rgba
+        if shader:
+            shader.inputs["Base Color"].default_value = rgba
+    for key, default in (("roughness", .39), ("metallic", 0)):
+        if key in item or not previous:
+            value = item.get(key, default)
+            check(type(value) in (float, int) and 0 <= value <= 1, "Use roughness and metallic in the range 0 to 1.")
+            if shader:
+                shader.inputs[key.title()].default_value = value
+            else:
+                setattr(mat, key, value)
     obj.data.materials.clear()
     obj.data.materials.append(mat)
 
@@ -72,8 +104,8 @@ def update(obj, item):
     if "rotation" in item:
         obj.rotation_mode = "XYZ"
         obj.rotation_euler = vector(item["rotation"], -360, 360, math.pi / 180)
-    if "color" in item:
-        paint(obj, item["color"])
+    if FINISH.intersection(item):
+        paint(obj, item)
 
 
 def turned(bm, profile, size):
@@ -176,7 +208,7 @@ def finish_geometry(obj, item, size):
 
 
 def create(item):
-    fields(item, ["name", "shape", "size", "center", "color"], ["rotation", "bevel", "profile"])
+    fields(item, ["name", "shape", "size", "center", "color"], ["rotation", "bevel", "profile", "roughness", "metallic"])
     name = label(item["name"])
     check(name not in bpy.data.objects, "Each part needs a different name.")
     size = vector(item["size"], 0.1, 10000)
@@ -430,12 +462,24 @@ def place(objects, req):
     if first and not explicit:
         return limits, {}
     ref = req["placement"] if explicit else json.loads(scene[PLACEMENT])
-    fields(ref, ["axis", "mm", "basis"])
+    fields(ref, ["axis", "mm", "basis"], ["fixedMm"])
     axes = ("width", "depth", "height")
     check(ref["axis"] in axes and ref["basis"] in ("measured", "target", "estimate"),
           "Use width, depth or height and a measured, target or estimate basis.")
     axis = axes.index(ref["axis"])
     mm = number(ref["mm"], .1, 10000)
+    if explicit and not first and "fixedMm" not in ref:
+        old = json.loads(scene[PLACEMENT])
+        if old.get("fixedMm"):
+            # A correction to one dimension should preserve the other confirmed
+            # extents. Explicitly supply {} to return to proportional resizing.
+            keep = {old["axis"]: old["mm"], **old["fixedMm"]}
+            keep.pop(ref["axis"], None)
+            ref = {**ref, "fixedMm": keep}
+    fixed = ref.get("fixedMm", {})
+    check(isinstance(fixed, dict) and fixed.keys() <= set(axes) - {ref["axis"]},
+          "Use only other overall dimensions in fixedMm.")
+    targets = {axis: mm, **{axes.index(k): number(v, .1, 10000) for k, v in fixed.items()}}
     if explicit:
         # Only the initial placement centers the footprint. A new handle on
         # one side must not cause the object to slide on subsequent edits.
@@ -443,22 +487,130 @@ def place(objects, req):
         for obj in objects.values():
             obj.location -= shift
         bpy.context.view_layer.update()
-        low, high = limits[axis]
-        ratio = mm / (1000 * (high-low))
-        # Float32 mesh bounds can put an exact limit just outside the range.
-        limit = min(100, max(.01, ratio))
-        if math.isclose(ratio, limit, rel_tol=1e-6):
-            ratio = limit
-        scale_scene(objects, [ratio] * 3, anchored=True)
+        # A second measured view can constrain the depth independently. Unspecified
+        # axes retain their original proportion to the primary dimension.
+        def ratio(i):
+            low, high = limits[i]
+            value = targets[i] / (1000 * (high-low))
+            limit = min(100, max(.01, value))
+            return limit if math.isclose(value, limit, rel_tol=1e-6) else value
+        scale_scene(objects, [ratio(i if i in targets else axis) for i in range(3)], anchored=True)
         limits = bounds(objects)
         scene[PLACEMENT] = json.dumps(ref)
     # A part-only edit must never translate the other parts to compensate.
     check(abs(limits[2][0]) <= 1e-6,
           "Keep the lowest point on the ground. Adjust the edited center or explicitly place the whole model.")
-    low, high = limits[axis]
-    matches = abs((high-low)*1000 - mm) <= .001
+    matches = all(abs((limits[i][1]-limits[i][0])*1000 - target) <= .001 for i, target in targets.items())
     check(not explicit or matches, "Could not match the requested outer dimension.")
     return limits, {"placement": {**ref, "matchesReference": matches}}
+
+
+JOINTS = "_instafy_joints"
+TOLERANCE = .000002  # Blender metres, 0.002 mm
+
+
+def expected_joints(req, objects):
+    scene = bpy.context.scene
+    if "joints" not in req and JOINTS not in scene:
+        return None  # No declared intent. Report the nearest gaps between groups.
+    pairs = req["joints"] if "joints" in req else json.loads(scene[JOINTS])
+    check(isinstance(pairs, list) and len(pairs) <= 96, "Use up to 96 joint pairs.")
+    expected = set()
+    for pair in pairs:
+        check(isinstance(pair, list) and len(pair) == 2 and pair[0] != pair[1] and
+              all(isinstance(n, str) and n in objects for n in pair),
+              "Each joint needs two different current part names.")
+        expected.add(tuple(sorted(pair)))
+    check(len(expected) == len(pairs), "List each joint once.")
+    if "joints" in req:
+        scene[JOINTS] = json.dumps(pairs)
+    return expected
+
+
+class Surface:
+    def __init__(self, obj):
+        mesh = obj.data
+        mesh.calc_loop_triangles()
+        if not (0 < len(mesh.loop_triangles) <= 4096 and 0 < len(mesh.vertices) <= 4096):
+            raise OverflowError
+        self.points = [obj.matrix_world @ v.co for v in mesh.vertices]
+        self.limits = [(min(axis), max(axis)) for axis in zip(*self.points)]
+        self.edges = [tuple(e.vertices) for e in mesh.edges]
+        self.faces = [tuple(f.vertices) for f in mesh.loop_triangles]
+        self.tree = BVHTree.FromPolygons(self.points, self.faces, all_triangles=True)
+
+    def lower_bound(self, other):
+        return math.hypot(*(max(a-d, c-b, 0) for (a, b), (c, d) in zip(self.limits, other.limits)))
+
+
+def separation(a, b, lower, spend):
+    # Crossing triangles, then vertex/face and interior edge/edge distances.
+    # In particular, two flat crossed beams can touch without a vertex on either face.
+    spend(len(a.points) + len(b.points))
+    if lower <= TOLERANCE and a.tree.overlap(b.tree):
+        return 0
+    gap = min(target.tree.find_nearest(v)[3] for source, target in ((a, b), (b, a)) for v in source.points)
+    if gap <= TOLERANCE or gap <= lower + 1e-8:
+        return gap
+    if len(a.edges) > len(b.edges):
+        a, b = b, a
+    for i, j in a.edges:
+        p, q = a.points[i], a.points[j]
+        # At an interior minimum the connecting vector is normal to both edges.
+        radius = math.hypot((p-q).length/2, gap)
+        candidates = b.tree.find_nearest_range((p+q)*.5, radius)
+        spend(3 * len(candidates))
+        for _, _, index, _ in candidates:
+            x, y, z = (b.points[k] for k in b.faces[index])
+            for u, v in ((x, y), (y, z), (z, x)):
+                pair = intersect_line_line(p, q, u, v)
+                if pair:
+                    s, t = pair
+                    if (p-s).dot(q-s) <= 0 and (u-t).dot(v-t) <= 0:
+                        gap = min(gap, (s-t).length)
+                        if gap <= TOLERANCE or gap <= lower + 1e-8:
+                            return gap
+    return gap
+
+
+def connections(objects, expected):
+    # Bound diagnostics independently of export. A dense manual mesh should
+    # produce an explicit incomplete check without preventing an ordinary edit.
+    budget = 500000
+    def spend(count):
+        nonlocal budget
+        budget -= count
+        if budget < 0:
+            raise OverflowError
+
+    deps = bpy.context.evaluated_depsgraph_get()
+    surfaces = {n: Surface(o.evaluated_get(deps)) for n, o in objects.items()}
+    group = {n: n for n in objects}
+    count = len(group)
+    gaps = []
+    # Evaluate cheap lower bounds first, then process exact distances in
+    # ascending order. Without explicit joints, suggest only the shortest
+    # bridges between disconnected groups, never every non-touching pair.
+    queue = [(s.lower_bound(surfaces[m]), True, n, m) for n, s in surfaces.items() for m in surfaces if n < m]
+    heapq.heapify(queue)
+    while queue:
+        gap, pending, n, m = heapq.heappop(queue)
+        required = expected is not None and (n, m) in expected
+        if not required and (group[n] == group[m] or (expected is not None and gap > TOLERANCE)):
+            continue
+        if pending:
+            distance = separation(surfaces[n], surfaces[m], gap, spend)
+            heapq.heappush(queue, (max(gap, distance), False, n, m))
+            continue
+        if gap > TOLERANCE:
+            gaps.append({"between": [n, m], "mm": round(gap*1000, 4)})
+            if required:
+                continue
+        elif group[n] != group[m]:
+            count -= 1
+        group = {key: group[n] if val == group[m] else val for key, val in group.items()}
+    return {"components": count, "gaps": gaps, "toleranceMm": TOLERANCE*1000,
+            **({"expectedJoints": len(expected)} if expected is not None else {})}
 
 
 def revise(req, job):
@@ -466,13 +618,13 @@ def revise(req, job):
     if related:
         fields(req, ["related"])
     else:
-        fields(req, [], ["changes", "add", "scale", "placement"])
+        fields(req, [], ["changes", "add", "scale", "placement", "joints"])
         check("scale" not in req or "placement" not in req, "Choose either scale or placement.")
     changes = req.get("changes", [])
     additions = req.get("add", [])
     check(isinstance(changes, list) and len(changes) <= 96, "Use up to 96 changes.")
-    check(isinstance(additions, list) and (related or "changes" in req or additions or "scale" in req or "placement" in req),
-          "Provide changes, scale, placement or a list of parts to add.")
+    check(isinstance(additions, list) and (additions or req.keys() - {"add"}),
+          "Provide changes, scale, placement, joints or a list of parts to add.")
     previous = previous_matches(job, req["related"]) if "previousSelection" in job else None
     bpy.ops.wm.open_mainfile(filepath=str(WORK / "source.blend"), load_ui=False, use_scripts=False)
     objects = validate()
@@ -503,7 +655,7 @@ def revise(req, job):
     seen = set()
     geometry = {"size", "sizeFactor", "shape", "bevel", "profile"}
     for item in changes:
-        fields(item, ["name"], ["center", "rotation", "color", *geometry])
+        fields(item, ["name"], ["center", "rotation", *FINISH, *geometry])
         name = label(item["name"])
         check(name in objects and name not in seen and len(item) > 1, "Use each existing part once.")
         seen.add(name)
@@ -533,7 +685,7 @@ def main():
         return {**result, "background": bpy.app.background, "glb": True}
     req = job["request"]
     if job["action"] == "build":
-        fields(req, ["parts"], ["placement"])
+        fields(req, ["parts"], ["placement", "joints"])
         check(isinstance(req["parts"], list) and 1 <= len(req["parts"]) <= 96, "Use 1 to 96 parts.")
         bpy.ops.wm.read_factory_settings(use_empty=True)
         units = bpy.context.scene.unit_settings
@@ -550,6 +702,19 @@ def main():
     objects = validate()
     limits, placement = place(objects, req)
     result.update(placement)
+    try:
+        expected = expected_joints(req, objects)
+    except (ValueError, TypeError):
+        if "joints" in req:
+            raise
+        # A manual save can rename or remove a part. Never repair by guessing its identity.
+        result["connections"] = {"incomplete": "Review the saved joints and supply current part names."}
+    else:
+        try:
+            if len(objects) > 1:
+                result["connections"] = connections(objects, expected)
+        except OverflowError:
+            result["connections"] = {"incomplete": "Too much detail for a contact check."}
     result["sizeMmXYZ"] = [round((b-a)*1000, 4) for a, b in limits]
     bpy.ops.object.select_all(action="DESELECT")
     bpy.context.preferences.filepaths.save_version = 0
