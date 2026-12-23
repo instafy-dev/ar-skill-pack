@@ -64,7 +64,7 @@ For “make this blue” keep the edit on the tapped mesh. Distinguish that part
 
 For an explicit assembly or matching-set change, **first read** `references/assemblies.md` in the skill directory. Run `scene-edit part-scope INPUT.glb EXPECTED_GIT_BLOB NODE_INDEX` to verify the group. It recognizes touching coaxial wheel stacks and their geometric matches. Stop if the pick, members or scope are ambiguous. Verify the new preview and its follow-up index before editing the same part again.
 
-For “do the same to the other wheels” immediately after resizing one assembly, follow the `repeat-size` procedure there. Verify the original set and apply the change only to the remaining assemblies. The resized one no longer matches their diameter.
+For “do the same to the other wheels” immediately after resizing one assembly, follow the `repeat-size` procedure there. Verify the original set and apply the change only to the remaining assemblies. After a restart, use the verified current record's `followUp` only for an explicit continuation. Its `selection` describes the parent. Respect a new pick or a cleared selection and stop for a stale target.
 
 ### Undo the last saved change
 

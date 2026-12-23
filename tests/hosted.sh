@@ -112,7 +112,7 @@ def check(worker, stem, cache, count):
     provision = result.pop("provisioning")
     if "selection" in result:
         [part] = [p for p in result["parts"] if p["name"] == result["selection"]["name"]]
-        assert result.pop("followUp") == {"blob": result["glb"]["blob"], "nodeIndex": part["nodeIndex"]}
+        assert result["followUp"] == {"blob": result["glb"]["blob"], "nodeIndex": part["nodeIndex"]}
     print(worker, stem, result["blender"], provision)
     assert provision["scope"] == "project" and provision["cache"] == cache
     if cache == "miss":
