@@ -154,6 +154,54 @@ test("two views constrain independent extents and part finishes survive recolori
   assert(!existsSync(file("no.glb")));
 });
 
+test("a manual save keeps non-node finishes and edits only the shader connected to Surface", t => {
+  const { cwd, run, bad, file, put } = fixture(t);
+  const blender = process.env.BLENDER_BIN || run("doctor").runtime.executable;
+  if (!blender) return t.skip("A manual save requires an accessible Blender binary.");
+  const parts = ["Flat", "Shaded"].map((name, i) => ({
+    name, shape: "box", size: [10, 10, 10], center: [10*i, 0, 5], color: "#123456",
+  }));
+  put("boxes.json", { parts });
+  run("build", "boxes.json", "boxes");
+  // Simulate manual material edits after the plugin's initial save. Each object
+  // retains a misleading default node, disconnected or disabled in Blender.
+  write(file("manual.py"), `
+import bpy
+import os
+flat = bpy.data.objects["Flat"].active_material
+flat.use_nodes = False
+flat.diffuse_color = (.4, .3, .2, 1)
+flat.metallic = .6
+flat.roughness = .7
+tree = bpy.data.objects["Shaded"].active_material.node_tree
+surface = tree.nodes.get("Material Output").inputs["Surface"]
+shader = tree.nodes.new("ShaderNodeBsdfPrincipled")
+shader.inputs["Base Color"].default_value = (.1, .2, .3, 1)
+shader.inputs["Metallic"].default_value = .85
+shader.inputs["Roughness"].default_value = .65
+tree.links.new(shader.outputs[0], surface)
+bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath("manual.blend"))
+tree.links.new(tree.nodes.new("ShaderNodeBsdfDiffuse").outputs[0], surface)
+bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath("custom.blend"))
+bpy.data.objects["Flat"].data.materials.clear()
+bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath("bare.blend"))
+`);
+  const result = spawnSync(blender, ["--background", "--factory-startup", "--disable-autoexec",
+    "--offline-mode", "--threads", "2", "boxes.blend", "--python-exit-code", "2", "--python", "manual.py"],
+    { cwd, env: { ...process.env, HOME: cwd, BLENDER_USER_RESOURCES: file("user") }, timeout: 60000, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const source = stem => ["revise", stem+".blend", id(read(file(stem+".blend")))];
+  put("refresh.json", { changes: [] });
+  const a = preview(file, run(...source("manual"), "refresh.json", "before"));
+  assert.deepEqual([a.Flat.metallic, a.Flat.roughness, a.Shaded.metallic, a.Shaded.roughness], [.6, .7, .85, .65]);
+  put("finish.json", { changes: parts.map(({ name }) => ({ name, roughness: .25 })) });
+  const b = preview(file, run(...source("manual"), "finish.json", "after"));
+  for (const { name } of parts) assert.deepEqual(b[name], { ...a[name], roughness: .25 });
+  bad([...source("custom"), "finish.json", "no"], /Principled BSDF/);
+  bad([...source("bare"), "finish.json", "no"], /color/);
+  for (const ext of ["blend", "glb", "scene.json"]) assert(!existsSync(file("no." + ext)));
+});
+
 test("separated layers report actual gaps after placement, correction and undo", t => {
   const { run, file, put } = fixture(t);
   const layer = (name, bottom, height) => ({ name, shape: "box", size: [80, 80, height],

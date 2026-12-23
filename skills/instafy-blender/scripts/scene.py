@@ -62,24 +62,38 @@ def paint(obj, item):
         return v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4
     # A material can be shared after a manual save. Never repaint its other users.
     previous = obj.active_material
+    check(previous is not None or "color" in item, "Set a color when creating a new material.")
     mat = previous.copy() if previous else bpy.data.materials.new(name=obj.name + " finish")
-    mat.use_nodes = True
-    shader = mat.node_tree.nodes.get("Principled BSDF")
-    check(shader is not None, "Use a simple Principled BSDF material.")
-    for key in FINISH.intersection(item):
-        socket = shader.inputs.get("Base Color" if key == "color" else key.title())
-        check(socket is not None and not socket.is_linked, "Use unlinked solid material inputs.")
+    if not previous:
+        mat.use_nodes = True
+    shader = None
+    if mat.use_nodes:
+        # A manual save may leave the original node disconnected, or renamed.
+        outputs = [n for n in mat.node_tree.nodes if n.type == "OUTPUT_MATERIAL" and n.is_active_output]
+        check(len(outputs) == 1 and outputs[0].target == "ALL" and not outputs[0].mute,
+              "Use one active Material Output for all renderers.")
+        links = outputs[0].inputs["Surface"].links
+        check(len(links) == 1 and not links[0].is_muted and links[0].from_node.type == "BSDF_PRINCIPLED"
+              and not links[0].from_node.mute, "Connect a Principled BSDF directly to Surface.")
+        shader = links[0].from_node
+        for key in FINISH.intersection(item):
+            socket = shader.inputs.get("Base Color" if key == "color" else key.title())
+            check(socket is not None and not socket.is_linked, "Use unlinked solid material inputs.")
     if "color" in item:
         color = item["color"]
         check(isinstance(color, str) and re.fullmatch(r"#[a-fA-F0-9]{6}", color), "Use #RRGGBB colors.")
         rgba = tuple(linear(color[i:i+2]) for i in (1, 3, 5)) + (1.0,)
         mat.diffuse_color = rgba
-        shader.inputs["Base Color"].default_value = rgba
+        if shader:
+            shader.inputs["Base Color"].default_value = rgba
     for key, default in (("roughness", .39), ("metallic", 0)):
         if key in item or not previous:
             value = item.get(key, default)
             check(type(value) in (float, int) and 0 <= value <= 1, "Use roughness and metallic in the range 0 to 1.")
-            shader.inputs[key.title()].default_value = value
+            if shader:
+                shader.inputs[key.title()].default_value = value
+            else:
+                setattr(mat, key, value)
     obj.data.materials.clear()
     obj.data.materials.append(mat)
 
