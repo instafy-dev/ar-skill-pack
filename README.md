@@ -64,18 +64,19 @@ If the chat button is unavailable, open the generated GLB in **Files** or use **
 
 ## Run locally
 
-From the repository root with Node.js 22 or later, choose unused output filenames.
+From the repository root with Node.js 22 or later, choose unused output filenames. Keep the table’s build result for the commands below. Different Node.js versions can round colors slightly differently, so the exact file ID can vary.
 
 ```sh
 node skills/instafy-ar/scripts/ar.mjs build skills/instafy-ar/examples/cube.json cube.glb
 node skills/instafy-ar/scripts/ar.mjs inspect cube.glb
 node skills/instafy-ar/scripts/ar.mjs transform cube.glb red.glb --color '#ff0000'
-node skills/instafy-ar/scripts/ar.mjs build skills/instafy-ar/examples/table.json demo.glb
-node skills/instafy-ar/scripts/ar.mjs inspect demo.glb --whole-blob fc899f74592b30bfecbd56ced3ac14f565aa182c
-node skills/instafy-ar/scripts/ar.mjs inspect demo.glb --node-index 1 --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c
-node skills/instafy-ar/scripts/ar.mjs transform demo.glb blue-pedestal.glb --node-index 1 --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c --color '#0000ff'
-node skills/instafy-ar/scripts/ar.mjs probe demo.glb --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c --axis y --at-mm 150,5 --at-mm 300,10
-node skills/instafy-ar/scripts/ar.mjs resize demo.glb wider.glb --expect-blob fc899f74592b30bfecbd56ced3ac14f565aa182c --width-mm 950
+table=$(node skills/instafy-ar/scripts/ar.mjs build skills/instafy-ar/examples/table.json demo.glb)
+table_blob=$(node -p 'JSON.parse(process.argv[1]).blob' "$table")
+node skills/instafy-ar/scripts/ar.mjs inspect demo.glb --whole-blob "$table_blob"
+node skills/instafy-ar/scripts/ar.mjs inspect demo.glb --node-index 1 --expect-blob "$table_blob"
+node skills/instafy-ar/scripts/ar.mjs transform demo.glb blue-pedestal.glb --node-index 1 --expect-blob "$table_blob" --color '#0000ff'
+node skills/instafy-ar/scripts/ar.mjs probe demo.glb --expect-blob "$table_blob" --axis y --at-mm 150,5 --at-mm 300,10
+node skills/instafy-ar/scripts/ar.mjs resize demo.glb wider.glb --expect-blob "$table_blob" --width-mm 950
 node skills/instafy-ar/scripts/ar.mjs transform demo.glb turn.glb --scale 1.2 --yaw 90 --move 0,0.2,0
 npm test
 ```
