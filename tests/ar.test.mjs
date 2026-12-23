@@ -145,8 +145,12 @@ test('a selection colors only the original node, including after a pose change',
   const { file, ok } = workspace(t);
   const summary = ok('build', example, 'table.glb');
   const source = readFileSync(file('table.glb'));
-  const oid = 'fc899f74592b30bfecbd56ced3ac14f565aa182c';
-  assert.equal(blob(source), oid);
+  const { blob: oid } = summary;
+  assert.equal(oid, blob(source));
+  assert.deepEqual(ok('inspect', 'table.glb', ...selection(1, oid)).selectedPart,
+    { nodeIndex: 1, label: 'Pedestal' });
+  assert.equal(ok('build', example, 'repeat.glb').blob, oid);
+  assert.deepEqual(readFileSync(file('repeat.glb')), source);
   const result = ok('transform', 'table.glb', 'blue.glb', ...part(1, oid));
   const blue = readFileSync(file('blue.glb'));
   const { notes, ...bounds } = summary;
