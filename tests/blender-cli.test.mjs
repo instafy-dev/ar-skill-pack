@@ -44,10 +44,24 @@ test("the runtime can discover the Blender CLI without a tool or a working cache
   assert.match(help, /scene-edit recolor-part/);
   assert.match(help, /scene-edit change-part/);
   assert.match(help, /scene-edit part-scope/);
+  assert.match(help, /scene-edit repeat-size/);
   assert.match(help, /blend-scene undo/);
   assert.match(help, /sizeFactor/);
   assert.equal(run("-h"), help);
   assert.deepEqual(readdirSync(cwd), []);
+});
+
+test("publishing commands reject stems that would leave an unreadable scene record", () => {
+  const cli = fileURLToPath(new URL("../skills/instafy-blender/scripts/blender.mjs", import.meta.url));
+  const stem = "a".repeat(71);
+  for (const args of [
+    ["build", "design.json", stem],
+    ["repeat-size", "current.glb", "id", "1", "record", "previous.glb", "change.json", stem],
+  ]) {
+    const result = spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /short output name/);
+  }
 });
 
 test("project downloads require an import and respect an explicit Blender executable", (t) => {

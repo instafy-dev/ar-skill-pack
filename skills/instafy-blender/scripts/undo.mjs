@@ -36,13 +36,9 @@ function matchesParts(preview, parts) {
       nodes[nodeIndex].name === name);
 }
 
-// No Blender process or installer is needed. The trusted current record ID
-// comes from the saved revision, independently of the files in the workspace.
-export function undo(args, { input, hash, required, fileName, publish }) {
-  const [, current, expected, recordBlob, parent, stem] = args;
-  required(args.length === 6 && fileName.test(stem + ".scene.json"),
-    "Use undo CURRENT.glb EXPECTED_PREVIEW_BLOB EXPECTED_RECORD_BLOB PARENT.glb OUTPUT.");
-
+// Both undo and repeat use the independently supplied record ID of the current
+// save. No editable scene is opened until both complete trios are verified.
+export function verifiedPair(current, expected, recordBlob, parent, { input, hash, required }) {
   const checks = [];
   function snapshot(path, extension, limit) {
     const data = input(path, extension, limit);
@@ -73,6 +69,17 @@ export function undo(args, { input, hash, required, fileName, publish }) {
   required(active.parentBlob === meta.blend.blob &&
     (!active.selection || active.selection.blob === meta.glb.blob),
     "That scene is not the previous revision.");
+  return { active, meta, glb, blend, recheck: () => required(checks.every(check => check()),
+    "Scene changed during the operation. Reopen the latest version.") };
+}
+
+// No Blender process or installer is needed for undo.
+export function undo(args, { input, hash, required, fileName, publish }) {
+  const [, current, expected, recordBlob, parent, stem] = args;
+  required(args.length === 6 && fileName.test(stem + ".scene.json"),
+    "Use undo CURRENT.glb EXPECTED_PREVIEW_BLOB EXPECTED_RECORD_BLOB PARENT.glb OUTPUT.");
+  const { active, meta, glb, blend, recheck } = verifiedPair(current, expected, recordBlob, parent,
+    { input, hash, required });
 
   // Keep the restored version's own ancestry for a subsequent undo. Never
   // carry an edit's selection across revisions or overwrite an original.
@@ -86,7 +93,7 @@ export function undo(args, { input, hash, required, fileName, publish }) {
   };
   const record = Buffer.from(JSON.stringify(restored, null, 2) + "\n");
   required(record.length <= recordLimit, "The restored scene record is too large.");
-  required(checks.every(check => check()), "Scene changed while undoing. Reopen the latest version.");
+  recheck();
   publish([[restored.blend.path, blend], [restored.glb.path, glb], [stem + ".scene.json", record]]);
   return restored;
 }

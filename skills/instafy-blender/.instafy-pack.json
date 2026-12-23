@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "instafy-blender",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "tools": {
     "blender": "4.3.2"
   },
@@ -50,6 +50,10 @@
         "live": "Checking related parts",
         "role": "quiet"
       },
+      "repeat-size": {
+        "live": "Checking the previous resize and remaining parts",
+        "role": "quiet"
+      },
       "change-part": {
         "live": "Editing the selection",
         "done": "edited the selection",
@@ -65,6 +69,6 @@
     }
   },
   "files": 15,
-  "bytes": 342544,
-  "tree_sha256": "688808b61e5393efe575dbd8a67ff829c6b308293bb695855e746c7334aa4816"
+  "bytes": 347936,
+  "tree_sha256": "97e9c90046c6a2e9cedc3f9a441fea89efe174aef9fb5dcf1263dd5abe72789d"
 }

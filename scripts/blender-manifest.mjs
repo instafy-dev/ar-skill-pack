@@ -40,7 +40,7 @@ if (names.length > 256 || bytes > 8 * 1024 * 1024) throw new Error("Pack exceeds
 const manifest = {
   schema: 1,
   name: "instafy-blender",
-  version: "0.5.0",
+  version: "0.6.0",
   tools: { blender: "4.3.2" },
   description: "Make editable Blender models from chat or photos, size for AR, change parts or assemblies and undo edits. Clarify missing fit limits and unclear groups.",
   skill: "SKILL.md",
@@ -57,6 +57,7 @@ const manifest = {
     },
     "scene-edit": {
       "part-scope": { live: "Checking related parts", role: "quiet" },
+      "repeat-size": { live: "Checking the previous resize and remaining parts", role: "quiet" },
       "change-part": { live: "Editing the selection", done: "edited the selection", role: "outcome", when: "success" },
       "recolor-part": { live: "Recoloring the selected part", done: "recolored the selected part", role: "outcome", when: "success" },
     },

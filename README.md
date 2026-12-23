@@ -30,6 +30,8 @@ With Blender plugin 0.5 or newer, attach a photo in an image-capable chat and as
 
 With Blender plugin 0.4 or newer, try tapping a tire on a model with separate round tires, rims and hubs. Ask “Make all four wheels 20% larger in diameter. Keep them on the ground.” Then try “Give them gold rims” and “Undo the last change.” The editor checks the geometry before changing related parts. It can recognize touching cylinders on a shared horizontal axis. If the pieces do not form a clear set, choose the intended part directly. Undo creates a copy of the previous saved model and keeps both versions.
 
+With Blender plugin 0.6 or newer, try “Make just this wheel 20% bigger” and then “Do the same to the other three.” The [editor](skills/instafy-blender/references/assemblies.md) checks that the first resize reproduces the open copy and applies it only to the remaining matches. Undo takes you back to the single enlarged wheel.
+
 For fitted furniture, give the opening width, clearance per side, height and depth. A 1,000 mm opening with 10 mm on either side leaves 980 mm for the entire model, including trim. In 0.4.1 the agent is instructed to ask for missing limits before building. You can also ask for a rough design and allow approximate sizes.
 
 Hosted Linux x64 and ARM64 installations support automatic first use. The plugin prefers an existing compatible Blender or an operator-provided [tool cache](https://github.com/instafy-dev/instafy/tree/main/docker/skill-tools). An unavailable configured service fails closed. On standard Debian 13 and Ubuntu 24.04 workers it otherwise retrieves 210–239 MB from Debian on demand. Only package requests leave the worker during setup. Allow 1 GiB of temporary space plus the cache. Nothing is installed system-wide.
