@@ -51,7 +51,7 @@
         "role": "quiet"
       },
       "repeat-size": {
-        "live": "Checking the previous resize and remaining parts",
+        "live": "Checking remaining parts",
         "role": "quiet"
       },
       "change-part": {

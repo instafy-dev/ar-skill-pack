@@ -57,7 +57,7 @@ const manifest = {
     },
     "scene-edit": {
       "part-scope": { live: "Checking related parts", role: "quiet" },
-      "repeat-size": { live: "Checking the previous resize and remaining parts", role: "quiet" },
+      "repeat-size": { live: "Checking remaining parts", role: "quiet" },
       "change-part": { live: "Editing the selection", done: "edited the selection", role: "outcome", when: "success" },
       "recolor-part": { live: "Recoloring the selected part", done: "recolored the selected part", role: "outcome", when: "success" },
     },

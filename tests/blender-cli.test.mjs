@@ -27,6 +27,14 @@ test("the managed skill fits in an Instafy space with its runtime note and marke
   }
 });
 
+test("the runtime can display every live label without dropping the pack's activity map", () => {
+  const file = new URL("../skills/instafy-blender/.instafy-pack.json", import.meta.url);
+  const { activity } = JSON.parse(readFileSync(file, "utf8"));
+  for (const commands of Object.values(activity)) {
+    for (const { live } of Object.values(commands)) assert.ok([...live].length <= 40, live);
+  }
+});
+
 test("the runtime can discover the Blender CLI without a tool or a working cache", (t) => {
   const skill = realpathSync(fileURLToPath(new URL("../skills/instafy-blender", import.meta.url)));
   const cwd = mkdtempSync(join(tmpdir(), "blender-help-"));
