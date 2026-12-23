@@ -51,9 +51,12 @@ function preview(file, meta) {
   const gltf = JSON.parse(buf.subarray(20, 20 + buf.readUInt32LE(12)));
   return Object.fromEntries(gltf.nodes.map((node) => {
     const primitive = gltf.meshes[node.mesh].primitives[0];
+    const pbr = gltf.materials[primitive.material].pbrMetallicRoughness;
     return [node.name, {
       indices: gltf.accessors[primitive.indices].count,
-      color: gltf.materials[primitive.material].pbrMetallicRoughness.baseColorFactor,
+      color: pbr.baseColorFactor,
+      roughness: Number((pbr.roughnessFactor ?? 1).toFixed(4)),
+      metallic: Number((pbr.metallicFactor ?? 1).toFixed(4)),
     }];
   }));
 }
@@ -100,6 +103,106 @@ test("a photo reference scales the whole model, survives edits, corrects and und
   bad(["change-part", e.glb.path, e.glb.blob, String(piece(e, "Foot").nodeIndex),
     "lift.json", "lift"], /ground/);
   assert(!existsSync(file("lift.glb")));
+});
+
+test("two views constrain independent extents and part finishes survive recoloring and correction", (t) => {
+  const { run, bad, file, put } = fixture(t);
+  const lamp = JSON.parse(read(join(skill, "examples/lamp.json")));
+  // The measured side depth differs from the round outline inferred from the front.
+  lamp.placement = { axis: "height", mm: 450, basis: "measured", fixedMm: { depth: 192 } };
+  put("lamp.json", lamp);
+  const a = run("build", "lamp.json", "lamp");
+  assert.deepEqual(a.sizeMmXYZ, [240, 192, 450]);
+  assert.deepEqual(a.placement, { ...lamp.placement, matchesReference: true });
+  assert.equal(a.connections.expectedJoints, 2);
+  assert.equal(a.connections.components, 1);
+  assert.deepEqual(a.connections.gaps, []);
+  const stem = m => m.parts.find(p => p.name === "Stem");
+  const pick = m => [m.glb.path, m.glb.blob, String(stem(m).nodeIndex)];
+  const material = m => preview(file, m).Stem;
+  assert.equal(material(a).roughness, .32);
+  assert.equal(material(a).metallic, .9);
+  const teal = run("recolor-part", ...pick(a), "#008C87", "teal");
+  assert.notDeepEqual(material(teal).color, material(a).color);
+  assert.deepEqual(material(teal), { ...material(a), color: material(teal).color });
+  put("matte.json", { roughness: .8 });
+  const matte = run("change-part", ...pick(teal), "matte.json", "matte");
+  assert.deepEqual(material(matte), { ...material(teal), roughness: .8 });
+  assert.deepEqual(preview(file, matte).Shade, preview(file, a).Shade);
+  const resize = (m, axis, mm, extra, name) => {
+    put("edit.json", { placement: { axis, mm, basis: "measured", ...extra } });
+    return run("revise", m.blend.path, m.blend.blob, "edit.json", name);
+  };
+  const b = resize(matte, "height", 480, {}, "taller");
+  assert.deepEqual(b.sizeMmXYZ, [256, 192, 480]);
+  const c = resize(b, "depth", 240, {}, "deeper");
+  assert.deepEqual(c.placement.fixedMm, { height: 480 });
+  assert.deepEqual(c.sizeMmXYZ, [320, 240, 480]);
+  const d = resize(c, "height", 450, { fixedMm: {} }, "proportional");
+  assert.deepEqual(d.sizeMmXYZ, [300, 225, 450]);
+  assert.deepEqual(material(d), material(matte));
+  assert.deepEqual(d.connections.gaps, []);
+
+  for (const fixedMm of [{ height: 1 }, { length: 1 }, { width: false }, { depth: -1 }, null]) {
+    put("edit.json", { placement: { ...lamp.placement, fixedMm } });
+    bad(["revise", a.blend.path, a.blend.blob, "edit.json", "no"], /fixedMm|range/);
+  }
+  for (const finish of [{ roughness: 1.01 }, { metallic: true }, { metallic: -1 }]) {
+    put("edit.json", finish);
+    bad(["change-part", ...pick(a), "edit.json", "no"], /range/);
+  }
+  assert(!existsSync(file("no.glb")));
+});
+
+test("separated layers report actual gaps after placement, correction and undo", t => {
+  const { run, file, put } = fixture(t);
+  const layer = (name, bottom, height) => ({ name, shape: "box", size: [80, 80, height],
+    center: [0, 0, bottom + height/2], color: "#ABCDEF" });
+  put("layers.json", { parts: [layer("Post", 0, 203), layer("Rim", 205, 7), layer("Seat", 213, 12)],
+    placement: { axis: "height", mm: 450, basis: "target" } });
+  const a = run("build", "layers.json", "stool");
+  assert.equal(a.connections.components, 3);
+  assert.deepEqual(a.connections.gaps, [
+    { between: ["Rim", "Seat"], mm: 2 },
+    { between: ["Post", "Rim"], mm: 4 },
+  ]);
+  assert.equal(a.parts.find(p => p.name === "Rim").center[2], 417);
+  put("repair.json", { changes: [{ name: "Rim", size: [160, 160, 20], center: [0, 0, 416] }] });
+  const b = run("revise", a.blend.path, a.blend.blob, "repair.json", "flush");
+  assert.equal(b.connections.components, 1);
+  assert.deepEqual(b.connections.gaps, []);
+  assert.deepEqual(b.sizeMmXYZ, a.sizeMmXYZ);
+  const undo = run("undo", b.glb.path, b.glb.blob, id(read(file("flush.scene.json"))), a.glb.path, "undo");
+  assert.deepEqual(undo.connections, a.connections);
+  assert.equal(undo.glb.blob, a.glb.blob);
+});
+
+test("surface checks distinguish deliberate separation, missed direct joints and crossed edges", t => {
+  const { run, bad, put } = fixture(t);
+  const beam = { name: "Beam", shape: "box", size: [10, 200, 40], center: [0, 0, 20], color: "#ABCDEF" };
+  const cross = { ...beam, name: "Rail", rotation: [0, 0, 90], center: [0, 0, 60] };
+  const top = { ...beam, name: "Top", center: [0, 0, 100] };
+  const parts = [beam, cross, top];
+  put("job.json", { parts, joints: [["Top", "Beam"]] });
+  const a = run("build", "job.json", "rack");
+  // The middle rail connects both pieces, without any corners on its contact patches.
+  assert.equal(a.connections.components, 1);
+  assert.deepEqual(a.connections.gaps, [{ between: ["Beam", "Top"], mm: 40 }]);
+  put("lift.json", { changes: [{ name: "Top", center: [0, 0, 103] }], joints: [] });
+  const b = run("revise", a.blend.path, a.blend.blob, "lift.json", "separate");
+  assert.equal(b.connections.components, 2);
+  assert.deepEqual(b.connections.gaps, []);
+  const round = { ...beam, name: "A", shape: "cylinder", size: [40, 40, 50], bevel: 4 };
+  const bolts = [round, { ...round, name: "B", center: [30, 30, 20] }];
+  put("job.json", { parts: bolts });
+  const c = run("build", "job.json", "bolts");
+  // The two round parts' bounding boxes overlap by 10 mm on both axes.
+  assert.equal(c.connections.components, 2);
+  assert(Math.abs(c.connections.gaps[0].mm - (Math.hypot(30, 30) - 40)) < .001);
+  for (const joints of [null, [["Top", "Top"]], [["Top", "Missing"]], [["Top", "Beam"], ["Beam", "Top"]]]) {
+    put("job.json", { parts, joints });
+    bad(["build", "job.json", "no"], /joint/);
+  }
 });
 
 test("placement measures evaluated bounds after edits and rejects ambiguous or invalid references", (t) => {

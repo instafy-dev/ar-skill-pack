@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "instafy-blender",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "tools": {
     "blender": "4.3.2"
   },
@@ -69,6 +69,6 @@
     }
   },
   "files": 15,
-  "bytes": 349228,
-  "tree_sha256": "94e584ea533e2cb905ed81662c447afbf119484b0330f9479dc52df042727ed1"
+  "bytes": 360856,
+  "tree_sha256": "4186880b9e7ca8f960c58beab5d12c7fb9b93fe05dc775e6c38f6a82b8b91dac"
 }

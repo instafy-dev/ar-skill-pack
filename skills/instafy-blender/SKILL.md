@@ -1,7 +1,7 @@
 ---
 name: instafy-blender
 description: Make editable Blender models from chat or reference photos and size them for horizontal AR previews. Use for Blender requests and follow-ups to resize a model, reshape or recolor a selected or named part, round edges, edit matching assemblies, add parts or undo the last change to a trusted scene from this skill. Ask for missing fit limits and clarify unspecified groups before acting.
-routing_keywords: Blender, editable 3D model, editable scene, 3D model from a photo, turned part, round the edges, scene-edit, blend-scene
+routing_keywords: Blender, editable 3D model, editable scene, 3D model from a photo, 3D model from photos, 3D model from these photos, turned part, round the edges, scene-edit, blend-scene
 ---
 
 # Instafy Blender
@@ -14,7 +14,7 @@ On import, simply offer a first model, such as “Make a little radio with a cre
 
 Resolve these questions in the conversation first. When a question is needed, send one short reply and end the turn. Do not start Blender, write a recipe or create a provisional copy while waiting.
 
-- **Photo reference.** Look at the attached image. If it is unavailable, ask for it again. If several objects are equally plausible, ask which to model. For life-size placement ask for one overall width, depth or height unless already given or estimates are welcome. For example, “How tall is it from the floor to the very top, or should I estimate?” A single photo cannot establish depth or scale. A fitted item still needs all the limits below.
+- **Photo references.** Inspect every supplied view. Ask for a missing image or clarify the subject if ambiguous. For life-size placement ask for one overall width, depth or height unless provided or estimates are welcome. Photos alone do not establish true scale. A fitted item still needs the limits below.
 - **Physical fit.** For a new fitted item, ask for any missing height and depth in one question. A gap and side clearance give the width only. If the person says a limit has changed, discard the old value. For example, “It will be 980 mm wide. What maximum height and depth are available under the window?” Keep confirmed dimensions for ordinary revisions. Use suggested sizes only when the person explicitly allows them or the request is for an unconstrained design.
 - **Part selection.** A tap selects one mesh. For “Make these bigger” with one part selected and no group specified, ask which parts and by how much. Matching geometry and a previous percentage do not answer that question. An explicit “Do the same to all four wheels” specifies both the group and the earlier change. Verify the group before editing.
 
@@ -38,11 +38,13 @@ Write a short recipe JSON file in the workspace, using an unused name. Use the c
 - Measurements are millimetres in Blender XYZ order, with Z up and front at negative Y. Size is the local width, depth and height before rotation, from 0.1 to 10,000 mm each. A cylinder runs along Z. Its first two dimensions are diameters. Center is absolute. Optional `rotation` is XYZ degrees. Optional `bevel` is a radius up to 49% of the smallest dimension.
 - Use only simple filenames at the workspace root. For a recipe named `shelf.json`, run `blend-scene build shelf.json shelf`. Choose an unused output stem. The command creates a new editable scene, a GLB and a small scene record.
 
-### From a reference photo to AR
+### From reference photos to AR
 
-Use the visible outline, contact points, repeated parts, edge layers and colors. Skip the background and shadows. Build only the object. Give independently editable pieces distinct names. Compare the result to the photo and say which hidden details, proportions and finishes are approximate. Ask for another angle if needed. Never embed the image or send it to an external service. Describe this as an interpretation of the photo.
+Read `references/photo.md` before using photos, turned parts, finishes, joints or AR sizing. Combine views of the same subject into one editable model. Compare outlines and materials, distinguish measured sizes from estimates and describe uncertain details. Never embed photos or send them to external services.
 
-Before modeling from photos, using `turned`, or sizing for AR, read `references/photo.md` in the skill directory. Use one turned profile per shaped leg or stem. Add `"placement":{"axis":"height","mm":450,"basis":"target"}` beside `parts` for proportional sizing and ground contact. Distinguish measured, target and estimated sizes. Omit placement for routine edits and preserve Z = 0 at the base. Check `placement.matchesReference` before quoting a previous size. Offer **View in AR** on a compatible device.
+Use one turned profile per shaped leg or stem. Add `"placement":{"axis":"height","mm":450,"basis":"target"}` beside `parts` for proportional sizing and ground contact. Add `fixedMm` for other confirmed dimensions. For a corrected measurement revise the latest scene with placement. Omit placement for routine edits and keep the base at Z = 0. Check `placement.matchesReference` before quoting a size. Offer **View in AR** on a compatible device.
+
+Inspect `connections` after builds and revisions. Check any gaps against the design, respect deliberate spacing and report incomplete checks. Never move other pieces to close a gap without permission.
 
 ### Fit a measured space
 
