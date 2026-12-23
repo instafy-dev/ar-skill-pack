@@ -230,11 +230,13 @@ function publish(files) {
 }
 // An editable preview is one exact saved trio. Derive paths from the selected file,
 // never from the contents of the scene record.
-function selectedPart([action, path, expected, rawIndex, value, parent, resize]) {
+function selectedPart(args) {
+  const [action, path, expected, rawIndex, value, parent, resize] = args;
   const preview = input(path, ".glb", 12 * mib);
   required(hash(preview) === expected, "Preview changed. Refresh and reselect.");
-  required(/^(0|[1-9][0-9]?)$/.test(rawIndex), "Use an original node index.");
-  const nodeIndex = Number(rawIndex);
+  // Only a read-only replay of a verified pair can recover a pick from an older save.
+  const recover = action === "repeat-size" && args.length === 7 && rawIndex === "from-record";
+  required(recover || /^(0|[1-9][0-9]?)$/.test(rawIndex), "Use an original node index.");
   const stem = path.slice(0, -4),
     scene = stem + ".blend",
     record = stem + ".scene.json";
@@ -248,10 +250,11 @@ function selectedPart([action, path, expected, rawIndex, value, parent, resize])
       meta.parts.length <= 96,
     "No matching editable scene. Refresh and reselect.",
   );
-  const entries = meta.parts.filter((p) => p?.nodeIndex === nodeIndex);
-  const name = entries[0]?.name;
+  const entries = meta.parts.filter(p => recover ? p?.name === meta.selection?.name : p?.nodeIndex === Number(rawIndex));
+  const { name, nodeIndex } = entries[0] ?? {};
   required(
     entries.length === 1 &&
+      Number.isInteger(nodeIndex) &&
       typeof name === "string" &&
       meta.parts.filter((p) => p?.name === name).length === 1,
     "Select one unambiguous node in the saved preview.",
@@ -259,8 +262,9 @@ function selectedPart([action, path, expected, rawIndex, value, parent, resize])
   const selection = { blob: expected, nodeIndex, name };
   if (action === "repeat-size") {
     const pair = verifiedPair(path, expected, value, parent, { input, hash, required });
-    const prior = pair.active.selection;
+    const { selection: prior, followUp } = pair.active;
     required(hash(bytes) === value && prior?.name === name && Number.isInteger(prior.nodeIndex) &&
+      (followUp === undefined || (!recover && followUp?.blob === expected && followUp.nodeIndex === nodeIndex)) &&
       Array.isArray(pair.active.editedParts) && pair.active.editedParts.includes(name),
       "Select the same part in the immediately resized copy.");
     return {
@@ -387,14 +391,18 @@ async function main(args) {
           "Parent record or preview changed during the edit. Reopen the latest version.");
         result.parentRecordBlob = parentRecordBlob;
       }
-      if (selected) result.selection = selected.selection;
+      if (selected) {
+        result.selection = selected.selection;
+        // A later worker may receive just the saved trio. Use the new export's
+        // index, never the index of the part on the preceding preview.
+        const next = result.parts.find(p => p.name === selected.selection.name);
+        if (next) result.followUp = { blob: result.glb.blob, nodeIndex: next.nodeIndex };
+      }
     }
     files.push([stem + ".scene.json", Buffer.from(JSON.stringify(result, null, 2) + "\n")]);
     required(files.at(-1)[1].length <= 64 * 1024, "Scene record exceeds the 64 KiB limit.");
     publish(files);
-    // This index belongs to the new preview. Never reuse a previous GLB's index.
-    const next = selected && result.parts.find(p => p.name === selected.selection.name);
-    return { ...result, ...(next ? { followUp: { blob: result.glb.blob, nodeIndex: next.nodeIndex } } : {}), provisioning: tool };
+    return { ...result, provisioning: tool };
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
@@ -416,6 +424,7 @@ if (args.length === 1 && args[0] === "--pack-dir") {
     "    Inspect related parts before an explicit assembly or matching-set edit. See SKILL.md.",
     "  scene-edit repeat-size CURRENT.glb EXPECTED_GIT_BLOB NODE_INDEX EXPECTED_RECORD_BLOB PARENT.glb RESIZE.json [OUTPUT]",
     "    Omit OUTPUT to inspect untouched matches. Confirm their groups before repeating the last assembly resize.",
+    "    For an older save without a follow-up pick, only inspection accepts from-record in place of NODE_INDEX.",
     "  scene-edit change-part PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX CHANGE.json OUTPUT",
     "    CHANGE.json edits just this part. Use size in mm or sizeFactor, shape, profile, bevel, center, rotation or color. Omit name.",
     "  scene-edit recolor-part PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX '#RRGGBB' OUTPUT",

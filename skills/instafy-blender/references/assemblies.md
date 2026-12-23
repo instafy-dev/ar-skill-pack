@@ -8,14 +8,16 @@ Use `scene-edit change-part` with the same pick and one JSON change. Copy the ex
 - For all matching assemblies use `"scope":"matching"` with every returned group in order, including the first. Keep wheels on the ground unless asked otherwise. Check that the enlarged parts remain attached.
 - To color a corresponding member, use the index of the intended member in the first group. For example, if 5 is its rim, `{"scope":"matching","groups":[[2,5,8],[3,6,9]],"memberIndex":5,"color":"#D4AF37"}` colors the two rims. Check the returned editedParts and verify other colors and geometry.
 
-If the next message clearly refers to the copy you just made, use its exact returned GLB path and the new `followUp` blob and nodeIndex only after verifying that copy is current. Inspect it again. A new pick overrides prior intent. If the selection is stale, the view conflicts or the relationship is unclear, ask the person to tap again. Never carry the original index across revisions.
+If the next message clearly refers to the copy you just made, verify its GLB, editable scene and record against the current saved revision. A new pick takes priority. Never restore a cleared selection. If Studio reports a stale selection, the view conflicts or the relationship is unclear, stop and ask the person to tap again.
+
+After a worker change, the current `.scene.json` retains the new `followUp` blob and nodeIndex. Check that the blob matches the active GLB and inspect that pick again. The record's `selection` belongs to the parent. Never reuse that index on the current preview or infer a target from a display name.
 
 ## Repeat a diameter change on the others
 
 After resizing a single assembly, “do the same to all four” includes the one already changed. Confirm the intended set and prior resize from the conversation. For an ambiguous “make these bigger” ask which parts and by how much, then end the turn.
 
 1. Verify the active copy, its record ID from the saved commit and its direct parent as for undo. Use the active copy’s verified follow-up pick. Put just the previous diameter factor and anchor in a new file, for example `{"diameterFactor":1.2,"anchor":"bottom"}`.
-2. Run `scene-edit repeat-size CURRENT.glb EXPECTED_GIT_BLOB NODE_INDEX EXPECTED_RECORD_BLOB PARENT.glb resize.json`. This checks that the original resize reproduces the current preview exactly. It returns only the untouched matches and writes nothing.
-3. Check all returned parts and the count. For four wheels there must be three remaining. If anything differs, stop and clarify. Otherwise add the exact returned `groups` to the same JSON object and repeat the command with an unused output stem at the end. Verify `editedParts`, attachment and ground contact. The already resized assembly must stay unchanged.
+2. Run `scene-edit repeat-size CURRENT.glb EXPECTED_GIT_BLOB NODE_INDEX EXPECTED_RECORD_BLOB PARENT.glb resize.json`. For an older save without `followUp` and no new pick, this inspection alone accepts `from-record` in place of NODE_INDEX. It verifies both saved versions and checks that replaying the original resize reproduces the current preview exactly. It returns the verified current selection and untouched matches without writing a model.
+3. Check the returned selection blob against the active GLB and verify all parts and the count. For four wheels there must be three remaining. If anything differs, stop and clarify. Otherwise add the exact returned `groups` to the same JSON object. Use the inspection's numeric `selection.nodeIndex` for NODE_INDEX and append an unused output stem. Verify `editedParts`, attachment and ground contact. The already resized assembly must stay unchanged.
 
 Use this only for the immediately preceding single-assembly resize. If verification fails, stop and ask to review the saved versions. Never substitute a different model or edit the original to bypass the check.

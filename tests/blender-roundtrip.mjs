@@ -375,10 +375,12 @@ test("the picked assembly, its matching set and one repeated member have separat
   assert.equal(completed.parentBlob, one.blend.blob);
   assert.equal(completed.parentRecordBlob, repeat[4]);
   assert.deepEqual(completed.followUp, { blob: completed.glb.blob, nodeIndex: byName(completed, "R ring").nodeIndex });
+  assert.deepEqual(JSON.parse(read(file("completed.scene.json"))).followUp, completed.followUp);
   const back = run("undo", completed.glb.path, completed.glb.blob, id(read(file("completed.scene.json"))),
     one.glb.path, "back");
   assert.equal(back.blend.blob, one.blend.blob);
   assert.equal(back.glb.blob, one.glb.blob);
+  assert(!("followUp" in JSON.parse(read(file("back.scene.json")))));
   const all = change(selected, { scope: "matching", groups: expected, ...diameter }, "all");
   assert.equal(completed.glb.blob, all.glb.blob);
   assert.equal(all.editedParts.length, 6);
@@ -426,7 +428,12 @@ test("repeat-size requires an exact replay and a fresh, complete set of untouche
   const resize = { diameterFactor: 1.2, anchor: "bottom" };
   put("change.json", { ...resize, scope: "assembly", groups: [groups[0]] });
   const b = run("change-part", ...pick, "change.json", "first");
-  const args = ["repeat-size", b.glb.path, b.followUp.blob, String(b.followUp.nodeIndex),
+  // A replacement worker only has the saved trios, not the earlier command results.
+  const saved = JSON.parse(read(file("first.scene.json")));
+  assert.deepEqual(saved.followUp, b.followUp);
+  assert.equal(saved.followUp.blob, saved.glb.blob);
+  assert.equal(saved.selection.blob, a.glb.blob);
+  const args = ["repeat-size", b.glb.path, saved.followUp.blob, String(saved.followUp.nodeIndex),
     id(read(file("first.scene.json"))), a.glb.path, "repeat.json"];
   put("repeat.json", resize);
   const remaining = run(...args).groups;
@@ -436,6 +443,30 @@ test("repeat-size requires an exact replay and a fresh, complete set of untouche
   bad(args.with(3, String(remaining[0][0])), /same part/);
   bad(args.with(4, "0".repeat(40)), /record changed/);
   bad(args.with(5, b.glb.path), /No verified/);
+  bad(args.with(3, "from-record"), /same part/);
+  // Simulate a pre-0.6 save that only recorded the pick on the parent.
+  const originalRecord = read(file("first.scene.json"));
+  for (const followUp of [null, { ...saved.followUp, blob: a.glb.blob }, { ...saved.followUp, nodeIndex: remaining[0][0] }]) {
+    put("first.scene.json", { ...saved, followUp });
+    const changed = args.with(4, id(read(file("first.scene.json"))));
+    bad(changed, /same part/);
+    bad(changed.with(3, "from-record"), /same part/);
+  }
+  delete saved.followUp;
+  put("first.scene.json", saved);
+  const recover = args.with(3, "from-record").with(4, id(read(file("first.scene.json"))));
+  const inspected = run(...recover);
+  assert.deepEqual(inspected.groups, remaining);
+  assert.equal(inspected.selection.blob, saved.glb.blob);
+  assert.equal(inspected.selection.nodeIndex, b.followUp.nodeIndex);
+  bad(recover.with(4, args[4]), /record changed/);
+  bad(recover.with(2, a.glb.blob), /Preview changed/);
+  bad(["part-scope", ...recover.slice(1, 4)], /node index/);
+  put("repeat.json", { ...resize, groups: remaining });
+  bad([...recover, "no"], /node index/);
+  put("first.scene.json", { ...saved, selection: { ...saved.selection, name: "Missing part" } });
+  bad(recover.with(4, id(read(file("first.scene.json")))), /unambiguous node/);
+  write(file("first.scene.json"), originalRecord);
   for (const patch of [
     { diameterFactor: 1.5 }, { anchor: "center" }, { color: "#FFFFFF" },
     { groups: remaining.slice(0, 2) }, { groups }, { groups: [...remaining].reverse() },
