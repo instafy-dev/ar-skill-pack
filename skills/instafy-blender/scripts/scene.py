@@ -386,6 +386,26 @@ def assembly_changes(request, groups):
     return changes
 
 
+def previous_matches(job, resize):
+    """Prove that resizing just the original pick produces the exact active preview."""
+    fields(resize, ["diameterFactor", "anchor"] + ([] if job["action"] == "part-scope" else ["groups"]))
+    previous = job["previousSelection"]
+    check(previous["blob"] != job["selection"]["blob"], "The selected copy has not changed.")
+    bpy.ops.wm.open_mainfile(filepath=str(WORK / "previous.blend"), load_ui=False, use_scripts=False)
+    objects = validate()
+    groups = related_parts(objects, verify_selection(previous, objects), previous)
+    check(len(groups) > 1, "The previous selection has no matching assemblies.")
+    change = {"scope": "assembly", "groups": [[p[0] for p in groups[0]]],
+              "diameterFactor": resize["diameterFactor"], "anchor": resize["anchor"]}
+    for edit in assembly_changes(change, groups):
+        reshape(objects[edit["name"]], edit)
+    bpy.context.view_layer.update()
+    verify_selection(job["selection"], objects)
+    # Blender invalidates object handles when opening the current save. Carry
+    # only the identities established by the two verified exports.
+    return [tuple(p[1].name for p in group) for group in groups]
+
+
 def bounds(objects):
     deps = bpy.context.evaluated_depsgraph_get()
     corners = []
@@ -453,6 +473,7 @@ def revise(req, job):
     check(isinstance(changes, list) and len(changes) <= 96, "Use up to 96 changes.")
     check(isinstance(additions, list) and (related or "changes" in req or additions or "scale" in req or "placement" in req),
           "Provide changes, scale, placement or a list of parts to add.")
+    previous = previous_matches(job, req["related"]) if "previousSelection" in job else None
     bpy.ops.wm.open_mainfile(filepath=str(WORK / "source.blend"), load_ui=False, use_scripts=False)
     objects = validate()
     check(len(objects) + len(additions) <= 96, "Use at most 96 parts including additions.")
@@ -461,10 +482,19 @@ def revise(req, job):
         indices = verify_selection(selection, objects)
         if related:
             groups = related_parts(objects, indices, selection)
+            operation = req["related"]
+            if previous:
+                # The resized assembly is no longer an exact match. Verify the
+                # untouched set on this save without relaxing geometric equality.
+                check(tuple(p[1].name for p in groups[0]) == previous[0], "Selected assembly changed.")
+                groups = related_parts(objects, indices, {"nodeIndex": indices[previous[1][0]]})
+                check({tuple(p[1].name for p in group) for group in groups} == set(previous[1:]),
+                      "Remaining assemblies changed. Select the intended parts again.")
+                operation = {**operation, "scope": "assembly" if len(groups) == 1 else "matching"}
             if job["action"] == "part-scope":
                 return {"groups": [[p[0] for p in group] for group in groups],
                         "parts": [part_record(p[1], p[0]) for group in groups for p in group]}
-            changes = assembly_changes(req["related"], groups)
+            changes = assembly_changes(operation, groups)
         else:
             check(set(req) == {"changes"} and len(changes) == 1 and isinstance(changes[0], dict)
                   and changes[0].get("name") == selection["name"], "Edit only the selected part.")

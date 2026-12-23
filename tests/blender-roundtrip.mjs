@@ -361,7 +361,26 @@ test("the picked assembly, its matching set and one repeated member have separat
   assert.deepEqual(byName(one, "R outer").size, [60, 60, 20]);
   assert.deepEqual(byName(one, "R ring").center, [60, 0, 30]);
   assert.equal(one.editedParts.length, 3);
+  // The new copy no longer has an equal-size counterpart for that pick.
+  const following = pick(one, "R ring");
+  assert.equal(run("part-scope", ...following).groups.length, 1);
+  const repeat = ["repeat-size", ...following, id(read(file("one.scene.json"))), original.glb.path, "repeat.json"];
+  put("repeat.json", diameter);
+  const remaining = run(...repeat);
+  assert.deepEqual(remaining.parts.map(p => p.name), ["L outer", "L ring", "L cap"]);
+  assert(!existsSync(file("repeat.json.glb")));
+  put("repeat.json", { ...diameter, groups: remaining.groups });
+  const completed = run(...repeat, "completed");
+  assert.deepEqual(completed.editedParts, ["L outer", "L ring", "L cap"]);
+  assert.equal(completed.parentBlob, one.blend.blob);
+  assert.equal(completed.parentRecordBlob, repeat[4]);
+  assert.deepEqual(completed.followUp, { blob: completed.glb.blob, nodeIndex: byName(completed, "R ring").nodeIndex });
+  const back = run("undo", completed.glb.path, completed.glb.blob, id(read(file("completed.scene.json"))),
+    one.glb.path, "back");
+  assert.equal(back.blend.blob, one.blend.blob);
+  assert.equal(back.glb.blob, one.glb.blob);
   const all = change(selected, { scope: "matching", groups: expected, ...diameter }, "all");
+  assert.equal(completed.glb.blob, all.glb.blob);
   assert.equal(all.editedParts.length, 6);
   for (const name of ["L outer", "R outer"]) assert.deepEqual(byName(all, name).size, [60, 60, 20]);
   for (const name of ["Spare", "Base", "Different", "Different ring"]) {
@@ -391,6 +410,47 @@ test("the picked assembly, its matching set and one repeated member have separat
   }
   assert(!existsSync(file("bad.blend")));
   assert.equal(id(read(file(original.glb.path))), original.glb.blob);
+});
+
+test("repeat-size requires an exact replay and a fresh, complete set of untouched matches", t => {
+  const { run, bad, file, put } = fixture(t);
+  const parts = [-75, -25, 25, 75].flatMap((x, i) => [40, 20].map(d => ({
+    name: `Stack ${i} diameter ${d}`, shape: "cylinder", size: [d, d, 4], rotation: [0, 90, 0],
+    center: [x + (d === 40 ? 0 : 4), 0, 20], color: "#283544",
+  })));
+  put("design.json", { parts });
+  const a = run("build", "design.json", "start");
+  const pick = [a.glb.path, a.glb.blob, String(a.parts[3].nodeIndex)];
+  const { groups } = run("part-scope", ...pick);
+  assert.equal(groups.length, 4);
+  const resize = { diameterFactor: 1.2, anchor: "bottom" };
+  put("change.json", { ...resize, scope: "assembly", groups: [groups[0]] });
+  const b = run("change-part", ...pick, "change.json", "first");
+  const args = ["repeat-size", b.glb.path, b.followUp.blob, String(b.followUp.nodeIndex),
+    id(read(file("first.scene.json"))), a.glb.path, "repeat.json"];
+  put("repeat.json", resize);
+  const remaining = run(...args).groups;
+  assert.equal(remaining.length, 3);
+  bad([...args, "no"], /fields/);
+  bad(args.with(2, a.glb.blob), /Preview changed/);
+  bad(args.with(3, String(remaining[0][0])), /same part/);
+  bad(args.with(4, "0".repeat(40)), /record changed/);
+  bad(args.with(5, b.glb.path), /No verified/);
+  for (const patch of [
+    { diameterFactor: 1.5 }, { anchor: "center" }, { color: "#FFFFFF" },
+    { groups: remaining.slice(0, 2) }, { groups }, { groups: [...remaining].reverse() },
+  ]) {
+    put("repeat.json", { ...resize, groups: remaining, ...patch });
+    bad([...args, "no"], /preview|fields|scope/i);
+  }
+  for (const ext of ["blend", "glb", "scene.json"]) assert(!existsSync(file("no." + ext)));
+  put("repeat.json", { ...resize, groups: remaining });
+  const c = run(...args, "rest");
+  assert.equal(c.editedParts.length, 6);
+  assert(!c.editedParts.some(name => b.editedParts.includes(name)));
+  assert.equal(run("part-scope", c.glb.path, c.glb.blob, String(c.followUp.nodeIndex)).groups.length, 4);
+  assert.equal(id(read(file(a.glb.path))), a.glb.blob);
+  assert.equal(id(read(file(b.glb.path))), b.glb.blob);
 });
 
 test("a turned profile exports one closed, outward-facing mesh at the requested diameters", (t) => {

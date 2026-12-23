@@ -20,7 +20,7 @@ import {
 import { isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { captureParent, undo } from "./undo.mjs";
+import { captureParent, undo, verifiedPair } from "./undo.mjs";
 const hash = (b) =>
   createHash("sha1")
     .update("blob " + b.length + "\0")
@@ -230,7 +230,7 @@ function publish(files) {
 }
 // An editable preview is one exact saved trio. Derive paths from the selected file,
 // never from the contents of the scene record.
-function selectedPart([action, path, expected, rawIndex, value]) {
+function selectedPart([action, path, expected, rawIndex, value, parent, resize]) {
   const preview = input(path, ".glb", 12 * mib);
   required(hash(preview) === expected, "Preview changed. Refresh and reselect.");
   required(/^(0|[1-9][0-9]?)$/.test(rawIndex), "Use an original node index.");
@@ -256,6 +256,19 @@ function selectedPart([action, path, expected, rawIndex, value]) {
       meta.parts.filter((p) => p?.name === name).length === 1,
     "Select one unambiguous node in the saved preview.",
   );
+  const selection = { blob: expected, nodeIndex, name };
+  if (action === "repeat-size") {
+    const pair = verifiedPair(path, expected, value, parent, { input, hash, required });
+    const prior = pair.active.selection;
+    required(hash(bytes) === value && prior?.name === name && Number.isInteger(prior.nodeIndex) &&
+      Array.isArray(pair.active.editedParts) && pair.active.editedParts.includes(name),
+      "Select the same part in the immediately resized copy.");
+    return {
+      scene, sourceBlob: meta.blend.blob, selection, recheck: pair.recheck,
+      previous: { selection: prior, blend: pair.blend },
+      request: { related: JSON.parse(input(resize, ".json", 64 * 1024)) },
+    };
+  }
   let change;
   if (action === "part-scope") {
     change = null;
@@ -275,7 +288,7 @@ function selectedPart([action, path, expected, rawIndex, value]) {
   return {
     scene,
     sourceBlob: meta.blend.blob,
-    selection: { blob: expected, nodeIndex, name },
+    selection,
     request: change === null || "scope" in change ? { related: change } : { changes: [{ ...change, name }] },
     recheck: () =>
       required(
@@ -294,24 +307,27 @@ async function main(args) {
   }
   const [action] = args;
   if (action === "undo") return undo(args, { input, hash, required, fileName, publish });
-  const inspect = action === "part-scope",
+  const repeat = action === "repeat-size",
+    inspect = action === "part-scope" || (repeat && args.length === 7),
     build = action === "build",
     doctor = action === "doctor",
     part = action === "recolor-part" || action === "change-part";
   required(
     (doctor && args.length === 1) ||
       (build && args.length === 3) ||
-      (part && args.length === 6) || (inspect && args.length === 4) ||
+      (part && args.length === 6) || (action === "part-scope" && args.length === 4) ||
+      (repeat && (args.length === 7 || args.length === 8)) ||
       (action === "revise" && args.length === 5),
     "See --help for supported Blender commands and arguments.",
   );
   const stem = args.at(-1);
-  required(fileName.test(stem), "Choose a short output name without folders.");
-  const selected = part || inspect ? selectedPart(args) : null;
+  if (!doctor && !inspect) required(fileName.test(stem + ".scene.json"), "Choose a short output name without folders.");
+  const selected = part || inspect || repeat ? selectedPart(args) : null;
   const sourcePath = selected?.scene ?? args[1],
     sourceBlob = selected ? selected.sourceBlob : args[2];
-  const job = { action: part ? "revise" : action };
+  const job = { action: inspect ? "part-scope" : part || repeat ? "revise" : action };
   if (selected) job.selection = selected.selection;
+  if (repeat) job.previousSelection = selected.previous.selection;
   let source, parentRecordBlob;
   if (!doctor) {
     job.request = selected?.request ?? JSON.parse(input(args.at(-2), ".json", 64 * 1024));
@@ -321,13 +337,16 @@ async function main(args) {
         hash(source) === sourceBlob,
         "Scene changed. Review the saved source and refresh the preview.",
       );
-      if (job.action === "revise") parentRecordBlob = captureParent(sourcePath, sourceBlob, { input, hash });
+      if (job.action === "revise") {
+        parentRecordBlob = repeat ? args[4] : captureParent(sourcePath, sourceBlob, { input, hash });
+      }
     }
   }
   const folder = mkdtempSync(join(pack === managed || projectCache ? "/tmp" : tmpdir(), "instafy-blender-"));
   try {
     const { executable, environment, ...tool } = await binary(folder, projectCache);
     if (source) write(join(folder, "source.blend"), source, { mode: 0o600 });
+    if (repeat) write(join(folder, "previous.blend"), selected.previous.blend, { mode: 0o600 });
     write(join(folder, "job.json"), JSON.stringify(job), { mode: 0o600 });
     const result = await run(folder, executable, environment);
     if (doctor)
@@ -395,6 +414,8 @@ if (args.length === 1 && args[0] === "--pack-dir") {
     "    Use the current preview and scene record IDs from the saved revision and an unused output name.",
     "  scene-edit part-scope PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX",
     "    Inspect related parts before an explicit assembly or matching-set edit. See SKILL.md.",
+    "  scene-edit repeat-size CURRENT.glb EXPECTED_GIT_BLOB NODE_INDEX EXPECTED_RECORD_BLOB PARENT.glb RESIZE.json [OUTPUT]",
+    "    Omit OUTPUT to inspect untouched matches. Confirm their groups before repeating the last assembly resize.",
     "  scene-edit change-part PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX CHANGE.json OUTPUT",
     "    CHANGE.json edits just this part. Use size in mm or sizeFactor, shape, profile, bevel, center, rotation or color. Omit name.",
     "  scene-edit recolor-part PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX '#RRGGBB' OUTPUT",
