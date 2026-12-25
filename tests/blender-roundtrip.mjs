@@ -497,6 +497,7 @@ test("the picked assembly, its matching set and one repeated member have separat
     m => byName(original, s + " " + m).nodeIndex,
   ));
   assert.deepEqual(initial.groups, expected);
+  assert(!("nextWrite" in initial));
   assert.equal(initial.parts.length, 6);
   assert(!existsSync(file(selected[2] + ".scene.json")));
   bad(["part-scope", ...pick(original, "Spare")], /assembly/);
@@ -601,8 +602,16 @@ test("repeat-size requires an exact replay and a fresh, complete set of untouche
   const args = ["repeat-size", b.glb.path, saved.followUp.blob, String(saved.followUp.nodeIndex),
     id(read(file("first.scene.json"))), a.glb.path, "repeat.json"];
   put("repeat.json", resize);
-  const remaining = run(...args).groups;
+  const { groups: remaining, nextWrite } = run(...args);
   assert.equal(remaining.length, 3);
+  assert.deepEqual(nextWrite.args, args);
+  assert.deepEqual(nextWrite.resize, { ...resize, groups: remaining });
+  // A fresh worker must keep using repeat-size even though the original pick is now unique.
+  const wrongAction = ["change-part", ...args.slice(1, 4), "wrong.json", "no"];
+  put("wrong.json", nextWrite.resize);
+  bad(wrongAction, /repeat-size/);
+  put("wrong.json", { ...nextWrite.resize, scope: "matching" });
+  bad(wrongAction, /repeat-size/);
   bad([...args, "no"], /fields/);
   bad(args.with(2, a.glb.blob), /Preview changed/);
   bad(args.with(3, String(remaining[0][0])), /same part/);
@@ -622,6 +631,7 @@ test("repeat-size requires an exact replay and a fresh, complete set of untouche
   const recover = args.with(3, "from-record").with(4, id(read(file("first.scene.json"))));
   const inspected = run(...recover);
   assert.deepEqual(inspected.groups, remaining);
+  assert.deepEqual(inspected.nextWrite.args, recover.with(3, String(b.followUp.nodeIndex)));
   assert.equal(inspected.selection.blob, saved.glb.blob);
   assert.equal(inspected.selection.nodeIndex, b.followUp.nodeIndex);
   bad(recover.with(4, args[4]), /record changed/);
@@ -640,8 +650,8 @@ test("repeat-size requires an exact replay and a fresh, complete set of untouche
     bad([...args, "no"], /preview|fields|scope/i);
   }
   for (const ext of ["blend", "glb", "scene.json"]) assert(!existsSync(file("no." + ext)));
-  put("repeat.json", { ...resize, groups: remaining });
-  const c = run(...args, "rest");
+  put("repeat.json", nextWrite.resize);
+  const c = run(...nextWrite.args, "rest");
   assert.equal(c.editedParts.length, 6);
   assert(!c.editedParts.some(name => b.editedParts.includes(name)));
   assert.equal(run("part-scope", c.glb.path, c.glb.blob, String(c.followUp.nodeIndex)).groups.length, 4);

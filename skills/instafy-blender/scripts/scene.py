@@ -393,7 +393,8 @@ def assembly_changes(request, groups):
     fields(request, ["scope", "groups"], ["diameterFactor", "anchor", "memberIndex", "color"])
     scope = request["scope"]
     check(scope == "assembly" or (scope == "matching" and len(groups) > 1),
-          "Choose the selected assembly or its verified matches.")
+          "Choose the selected assembly or its verified matches. "
+          "To resize the remaining assemblies, inspect and save with repeat-size. Omit scope.")
     targets = groups[:1] if scope == "assembly" else groups
     expected = [[part[0] for part in group] for group in targets]
     supplied = request["groups"]

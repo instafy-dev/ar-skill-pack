@@ -281,6 +281,9 @@ function selectedPart(args) {
     change = { color: value };
   } else {
     change = JSON.parse(input(value, ".json", 64 * 1024));
+    if (change?.groups && change.diameterFactor !== undefined && !("scope" in change)) {
+      fail("For remaining assemblies use repeat-size for both inspection and saving. For a new group edit check part-scope first.");
+    }
     const fields = ["size", "sizeFactor", "shape", "profile", "bevel", "center", "rotation", "color", "metallic", "roughness"];
     required(
       change && typeof change === "object" && !Array.isArray(change) &&
@@ -361,7 +364,12 @@ async function main(args) {
     if (inspect) {
       selected.recheck();
       required(hash(input(sourcePath, ".blend", 16 * mib)) === sourceBlob, "Scene changed. Refresh and reselect.");
-      return { ...result, selection: selected.selection };
+      const nextWrite = repeat ? {
+        args: args.with(3, String(selected.selection.nodeIndex)),
+        resize: { ...selected.request.related, groups: result.groups },
+        instructions: "Verify the remaining parts and count. Replace the resize JSON with nextWrite.resize exactly, omitting scope. Run repeat-size again using nextWrite.args with an unused output stem appended. Never switch to change-part.",
+      } : undefined;
+      return { nextWrite, ...result, selection: selected.selection };
     }
     const files = [];
     for (const [ext, limit] of [
@@ -407,9 +415,17 @@ async function main(args) {
     rmSync(folder, { recursive: true, force: true });
   }
 }
+const repeatHelp = [
+  "  scene-edit repeat-size CURRENT.glb EXPECTED_GIT_BLOB NODE_INDEX EXPECTED_RECORD_BLOB PARENT.glb RESIZE.json [OUTPUT]",
+  "    Inspect without OUTPUT using only diameterFactor and anchor. Verify the untouched matches.",
+  "    Save nextWrite.resize as RESIZE.json without scope. Repeat nextWrite.args with an unused OUTPUT appended.",
+  "    For an older save without a follow-up pick, only inspection accepts from-record in place of NODE_INDEX.",
+];
 const args = process.argv.slice(2);
 if (args.length === 1 && args[0] === "--pack-dir") {
   console.log(pack);
+} else if (args.length === 2 && args[0] === "repeat-size" && ["--help", "-h"].includes(args[1])) {
+  console.log(repeatHelp.join("\n"));
 } else if (args.length === 1 && ["--help", "-h"].includes(args[0])) {
   console.log([
     "Instafy Blender — run from the workspace root with unused output names.",
@@ -423,9 +439,7 @@ if (args.length === 1 && args[0] === "--pack-dir") {
     "    Use the current preview and scene record IDs from the saved revision and an unused output name.",
     "  scene-edit part-scope PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX",
     "    Inspect related parts before an explicit assembly or matching-set edit. See SKILL.md.",
-    "  scene-edit repeat-size CURRENT.glb EXPECTED_GIT_BLOB NODE_INDEX EXPECTED_RECORD_BLOB PARENT.glb RESIZE.json [OUTPUT]",
-    "    Omit OUTPUT to inspect untouched matches. Confirm their groups before repeating the last assembly resize.",
-    "    For an older save without a follow-up pick, only inspection accepts from-record in place of NODE_INDEX.",
+    ...repeatHelp,
     "  scene-edit change-part PREVIEW.glb EXPECTED_GIT_BLOB NODE_INDEX CHANGE.json OUTPUT",
     "    For one mesh, use size in mm or sizeFactor, shape, profile, bevel, center, rotation, color, metallic or roughness. Omit name.",
     "    For a whole wheel, use scope 'assembly' with only the first verified part-scope group. See references/assemblies.md.",
