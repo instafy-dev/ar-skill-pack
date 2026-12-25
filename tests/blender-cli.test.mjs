@@ -39,7 +39,7 @@ test("the runtime can discover the Blender CLI without a tool or a working cache
   const skill = realpathSync(fileURLToPath(new URL("../skills/instafy-blender", import.meta.url)));
   const cwd = mkdtempSync(join(tmpdir(), "blender-help-"));
   t.after(() => rmSync(cwd, { force: true, recursive: true }));
-  const run = (flag) => execFileSync(process.execPath, [join(skill, "scripts/blender.mjs"), flag], {
+  const run = (...args) => execFileSync(process.execPath, [join(skill, "scripts/blender.mjs"), ...args], {
     cwd,
     env: { BLENDER_BIN: join(cwd, "missing"), INSTAFY_CACHE_DIR: cwd },
     encoding: "utf8",
@@ -56,6 +56,11 @@ test("the runtime can discover the Blender CLI without a tool or a working cache
   assert.match(help, /blend-scene undo/);
   assert.match(help, /sizeFactor/);
   assert.equal(run("-h"), help);
+  const repeat = run("repeat-size", "--help");
+  assert.ok(help.includes(repeat));
+  assert.match(repeat, /^scene-edit repeat-size /);
+  assert.match(repeat, /nextWrite.resize .*without scope/);
+  assert.equal(run("repeat-size", "-h"), repeat);
   assert.deepEqual(readdirSync(cwd), []);
 });
 
