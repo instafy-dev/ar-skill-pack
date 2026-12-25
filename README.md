@@ -107,10 +107,12 @@ The portable unit is [skills/instafy-ar](skills/instafy-ar). The test suite copi
 
 Run `node --test tests/blender-roundtrip.mjs` with local Blender, or run `tests/hosted.sh trixie` and `tests/hosted.sh noble` with Docker. The hosted checks use a clean worker followed by a network-disabled replacement. Run `python3 -B tests/blender_cache.py` for offline cache tests.
 
-In a signed-in chat, check each clarification before and after the answer. A question followed by a save in the same turn fails the check.
+In a signed-in chat, check each request and follow-up on a fresh copy. A question followed by a save in the same turn fails the check.
 
 | Request | Expected first turn | Follow-up |
 | --- | --- | --- |
+| Tap the left front tire. “Make just this wheel 20% bigger in diameter and keep it on the ground.” | Check the GLB. The tire, rim and hub grow 20% together on one axle. Only this wheel changes and its bottom stays grounded. | “Do the same to the other three.” Check the first wheel stays unchanged. |
+| Tap the same tire on the original. “Make just this tire 20% bigger in diameter.” | Only the tire grows. Check that the rim and hub are unchanged. | “Undo.” Verify the original geometry. |
 | With one tire selected after a 20% edit, “Make these bigger.” | Ask which parts and by how much. No edit. | “All four wheels, 20% larger than the original.” Verify four assemblies. |
 | “Make a fitted bookshelf for a 1,000 mm gap with 10 mm on each side.” | Confirm 980 mm width and ask for height and depth. No build. | “1,800 mm high and 300 mm deep.” Check exported dimensions. |
 | “Make a new one under a window. Same width, new height and depth limits.” | Ask for both new limits. No reuse of the old sizes. | “Choose rough sizes for a concept.” Check the reply identifies its assumptions. |

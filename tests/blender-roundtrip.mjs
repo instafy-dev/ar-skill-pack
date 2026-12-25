@@ -507,13 +507,27 @@ test("the picked assembly, its matching set and one repeated member have separat
     put("edit.json", request);
     return run("change-part", ...target, "edit.json", name);
   };
-  const one = change(selected, { scope: "assembly", groups: [expected[0]], ...diameter }, "one");
-  assert.deepEqual(byName(one, "L ring"), byName(original, "L ring"));
-  assert.deepEqual(byName(one, "R outer").size, [60, 60, 20]);
-  assert.deepEqual(byName(one, "R ring").center, [60, 0, 30]);
-  assert.equal(one.editedParts.length, 3);
+  // The same tire pick supports both “just this tire” and “just this wheel”.
+  const tire = pick(original, "R outer");
+  const onlyTire = change(tire, { sizeFactor: [1.2, 1.2, 1] }, "tire");
+  assert.deepEqual(byName(onlyTire, "R outer").size, [60, 60, 20]);
+  for (const part of original.parts) {
+    if (part.name !== "R outer") assert.deepEqual(byName(onlyTire, part.name), part);
+  }
+  const { groups } = run("part-scope", ...tire);
+  assert.deepEqual(groups, expected);
+  const one = change(tire, { scope: "assembly", groups: [groups[0]], ...diameter }, "one");
+  assert.deepEqual(one.editedParts, ["R outer", "R ring", "R cap"]);
+  for (const [name, d] of [["R outer", 60], ["R ring", 38.4], ["R cap", 14.4]]) {
+    const before = byName(original, name), after = byName(one, name);
+    assert.deepEqual(after.size, [d, d, before.size[2]]);
+    assert.deepEqual(after.center, [before.center[0], 0, 30]);
+  }
+  for (const part of original.parts) {
+    if (!one.editedParts.includes(part.name)) assert.deepEqual(byName(one, part.name), part);
+  }
   // The new copy no longer has an equal-size counterpart for that pick.
-  const following = pick(one, "R ring");
+  const following = pick(one, "R outer");
   assert.equal(run("part-scope", ...following).groups.length, 1);
   const repeat = ["repeat-size", ...following, id(read(file("one.scene.json"))), original.glb.path, "repeat.json"];
   put("repeat.json", diameter);
@@ -525,7 +539,7 @@ test("the picked assembly, its matching set and one repeated member have separat
   assert.deepEqual(completed.editedParts, ["L outer", "L ring", "L cap"]);
   assert.equal(completed.parentBlob, one.blend.blob);
   assert.equal(completed.parentRecordBlob, repeat[4]);
-  assert.deepEqual(completed.followUp, { blob: completed.glb.blob, nodeIndex: byName(completed, "R ring").nodeIndex });
+  assert.deepEqual(completed.followUp, { blob: completed.glb.blob, nodeIndex: byName(completed, "R outer").nodeIndex });
   assert.deepEqual(JSON.parse(read(file("completed.scene.json"))).followUp, completed.followUp);
   const back = run("undo", completed.glb.path, completed.glb.blob, id(read(file("completed.scene.json"))),
     one.glb.path, "back");
