@@ -6,7 +6,7 @@ For an explicit assembly or matching set, run `scene-edit part-scope INPUT.glb E
 
 Use `scene-edit change-part` with the same pick and one JSON change. Copy the exact group arrays from the current inspection. The first is the selected assembly. Members are in decreasing diameter order. The following numbers are examples only.
 
-- For “make just this wheel 20% bigger in diameter and keep it on the ground” use `{"scope":"assembly","groups":[[2,5,8]],"diameterFactor":1.2,"anchor":"bottom"}`. Use `"center"` for a fixed axle. Check `editedParts` against the first group. Verify each diameter grew 20%, all members share the same axle, thicknesses stayed fixed and the other wheels are unchanged.
+- For “make just this wheel 20% bigger in diameter and keep it on the ground” use `{"scope":"assembly","groups":[[2,5,8]],"diameterFactor":1.2,"anchor":"bottom"}`. Use `"center"` for a fixed axle. Check `editedParts` against the part names for the first group’s node indices. Verify each diameter grew 20%, all members share the same axle, thicknesses stayed fixed and the other wheels are unchanged.
 - For all matching assemblies use `"scope":"matching"` with every returned group in order, including the first. Keep wheels on the ground unless asked otherwise. Check that the enlarged parts remain attached.
 - To color a corresponding member, use the index of the intended member in the first group. For example, if 5 is its rim, `{"scope":"matching","groups":[[2,5,8],[3,6,9]],"memberIndex":5,"color":"#D4AF37"}` colors the two rims. Check the returned editedParts and verify other colors and geometry.
 
