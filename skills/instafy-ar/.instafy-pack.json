@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "name": "instafy-ar",
+  "version": "0.2.0",
+  "description": "Build, measure and change 3D models and view them in your room with a phone.",
+  "license": "MIT",
+  "entry": "scripts/ar.mjs",
+  "settings": [],
+  "writes": []
+}
