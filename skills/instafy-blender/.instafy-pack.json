@@ -5,11 +5,12 @@
   "tools": {
     "blender": "4.3.2"
   },
-  "description": "Make editable Blender models from chat or photos, size for AR, change parts or assemblies and undo edits. Clarify missing fit limits and unclear groups.",
+  "description": "Make editable Blender models from a chat or photos, size them for AR, change parts or assemblies and undo edits.",
+  "license": "AGPL-3.0-only",
+  "settings": [],
+  "writes": [],
   "skill": "SKILL.md",
-  "cli": {
-    "entry": "scripts/blender.mjs"
-  },
+  "entry": "scripts/blender.mjs",
   "bin": {
     "blend-scene": "scripts/blender.mjs",
     "scene-edit": "scripts/blender.mjs"
