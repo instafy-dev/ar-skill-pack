@@ -23,7 +23,7 @@ for (const folder of folders) {
     else if (path !== filename) names.push(path);
   }
 }
-for (const required of ["SKILL.md", entry, "scripts/scene.py", "scripts/client.mjs"]) {
+for (const required of ["SKILL.md", entry, "scripts/scene.py", "scripts/author.py", "scripts/client.mjs"]) {
   if (!names.includes(required)) throw new Error(`Missing ${required}`);
 }
 
@@ -40,9 +40,9 @@ if (names.length > 256 || bytes > 8 * 1024 * 1024) throw new Error("Pack exceeds
 const manifest = {
   schema: 1,
   name: "instafy-blender",
-  version: "0.7.0",
+  version: "0.8.0",
   tools: { blender: "4.3.2" },
-  description: "Make editable Blender models from a chat or photos, size them for AR, change parts or assemblies and undo edits.",
+  description: "Create editable models with Blender Python or measured parts, refine designs from photos, size for AR and undo edits.",
   license: "AGPL-3.0-only",
   settings: [],
   writes: [],
@@ -54,6 +54,7 @@ const manifest = {
   activity: {
     "blend-scene": {
       doctor: { live: "Checking Blender", role: "quiet" },
+      bpy: { live: "Modeling in Blender", done: "saved the model", role: "outcome", when: "success" },
       build: { live: "Building the model", done: "created the model", role: "outcome", when: "success" },
       revise: { live: "Revising the model", done: "updated the model", role: "outcome", when: "success" },
       undo: { live: "Restoring the previous model", done: "restored the previous model", role: "outcome", when: "success" },

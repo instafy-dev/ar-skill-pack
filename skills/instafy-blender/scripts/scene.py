@@ -627,8 +627,20 @@ def revise(req, job):
     check(isinstance(additions, list) and (additions or req.keys() - {"add"}),
           "Provide changes, scale, placement, joints or a list of parts to add.")
     previous = previous_matches(job, req["related"]) if "previousSelection" in job else None
-    bpy.ops.wm.open_mainfile(filepath=str(WORK / "source.blend"), load_ui=False, use_scripts=False)
+    check("FINISHED" in bpy.ops.wm.open_mainfile(
+        filepath=str(WORK / "source.blend"), load_ui=False, use_scripts=False),
+        "Could not open the saved scene.")
     objects = validate()
+    if job.get("authored"):
+        check(not bpy.data.texts and not any(getattr(block, "animation_data", None)
+                                             for block in bpy.data.user_map()),
+              "Use static geometry without embedded scripts, drivers or animation.")
+        for obj in objects.values():
+            check(obj.data.polygons and not obj.data.color_attributes,
+                  "Use mesh faces with solid materials instead of vertex colors.")
+            check(len({loop.vertex_index for loop in obj.data.loops}) == len(obj.data.vertices),
+                  "Remove loose vertices. Only faces contribute to the exported size.")
+            check_size([d * abs(s) for d, s in zip(mesh_size(obj), obj.scale)])
     check(len(objects) + len(additions) <= 96, "Use at most 96 parts including additions.")
     if "selection" in job:
         selection = job["selection"]
