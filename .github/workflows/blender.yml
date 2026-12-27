@@ -16,14 +16,8 @@ on:
         type: choice
         options: [installed, candidate]
         default: installed
+  # Required checks must run even when a PR only changes docs or another skill.
   pull_request:
-    paths:
-      - ".github/workflows/blender.yml"
-      - "skills/instafy-blender/**"
-      - "scripts/blender*"
-      - "tests/blender*"
-      - "tests/hosted.sh"
-      - "tests/Dockerfile"
   push:
     branches: [main]
     paths:
@@ -39,7 +33,8 @@ permissions:
 
 jobs:
   provision:
-    name: ${{ matrix.distro }} on ${{ matrix.runner }}
+    # A manual image check on the same commit must not satisfy a required PR check.
+    name: ${{ github.event_name == 'workflow_dispatch' && 'Published image · ' || '' }}${{ matrix.distro }} on ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
