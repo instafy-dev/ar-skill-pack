@@ -16,14 +16,8 @@ on:
         type: choice
         options: [installed, candidate]
         default: installed
+  # Required checks must run even when a PR only changes docs or another skill.
   pull_request:
-    paths:
-      - ".github/workflows/blender.yml"
-      - "skills/instafy-blender/**"
-      - "scripts/blender*"
-      - "tests/blender*"
-      - "tests/hosted.sh"
-      - "tests/Dockerfile"
   push:
     branches: [main]
     paths:
