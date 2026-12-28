@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "name": "instafy-blender",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "tools": {
     "blender": "4.3.2"
   },
-  "description": "Make editable Blender models from a chat or photos, size them for AR, change parts or assemblies and undo edits.",
+  "description": "Create editable models with Blender Python or measured parts, refine designs from photos, size for AR and undo edits.",
   "license": "AGPL-3.0-only",
   "settings": [],
   "writes": [],
@@ -26,6 +26,12 @@
       "doctor": {
         "live": "Checking Blender",
         "role": "quiet"
+      },
+      "bpy": {
+        "live": "Modeling in Blender",
+        "done": "saved the model",
+        "role": "outcome",
+        "when": "success"
       },
       "build": {
         "live": "Building the model",
@@ -69,7 +75,7 @@
       }
     }
   },
-  "files": 15,
-  "bytes": 363685,
-  "tree_sha256": "d0f484e2923f9b068266c32d904eaf0c0835a8a67fedaf8c0c3eea800e871fd6"
+  "files": 19,
+  "bytes": 371565,
+  "tree_sha256": "7ef180b9c1d68e9595d742a005dbd07407d0fe46f3a52495cfb740eadb6fba8b"
 }

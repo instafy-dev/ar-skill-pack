@@ -529,16 +529,27 @@ def expected_joints(req, objects):
 
 
 class Surface:
+    BATCH = 4096
+
     def __init__(self, obj):
         mesh = obj.data
         mesh.calc_loop_triangles()
-        if not (0 < len(mesh.loop_triangles) <= 4096 and 0 < len(mesh.vertices) <= 4096):
+        # A closed mesh typically has about two triangles per vertex.
+        if not (0 < len(mesh.loop_triangles) <= 2 * self.BATCH and 0 < len(mesh.vertices) <= self.BATCH):
             raise OverflowError
         self.points = [obj.matrix_world @ v.co for v in mesh.vertices]
         self.limits = [(min(axis), max(axis)) for axis in zip(*self.points)]
         self.edges = [tuple(e.vertices) for e in mesh.edges]
         self.faces = [tuple(f.vertices) for f in mesh.loop_triangles]
         self.tree = BVHTree.FromPolygons(self.points, self.faces, all_triangles=True)
+
+    def batches(self):
+        # overlap() materializes every hit. Bound each call as before.
+        if len(self.faces) <= self.BATCH:
+            yield self.tree
+            return
+        for start in range(0, len(self.faces), self.BATCH):
+            yield BVHTree.FromPolygons(self.points, self.faces[start:start + self.BATCH], all_triangles=True)
 
     def lower_bound(self, other):
         return math.hypot(*(max(a-d, c-b, 0) for (a, b), (c, d) in zip(self.limits, other.limits)))
@@ -548,7 +559,7 @@ def separation(a, b, lower, spend):
     # Crossing triangles, then vertex/face and interior edge/edge distances.
     # In particular, two flat crossed beams can touch without a vertex on either face.
     spend(len(a.points) + len(b.points))
-    if lower <= TOLERANCE and a.tree.overlap(b.tree):
+    if lower <= TOLERANCE and any(x.overlap(y) for x in a.batches() for y in b.batches()):
         return 0
     gap = min(target.tree.find_nearest(v)[3] for source, target in ((a, b), (b, a)) for v in source.points)
     if gap <= TOLERANCE or gap <= lower + 1e-8:
@@ -627,8 +638,20 @@ def revise(req, job):
     check(isinstance(additions, list) and (additions or req.keys() - {"add"}),
           "Provide changes, scale, placement, joints or a list of parts to add.")
     previous = previous_matches(job, req["related"]) if "previousSelection" in job else None
-    bpy.ops.wm.open_mainfile(filepath=str(WORK / "source.blend"), load_ui=False, use_scripts=False)
+    check("FINISHED" in bpy.ops.wm.open_mainfile(
+        filepath=str(WORK / "source.blend"), load_ui=False, use_scripts=False),
+        "Could not open the saved scene.")
     objects = validate()
+    if job.get("authored"):
+        check(not bpy.data.texts and not any(getattr(block, "animation_data", None)
+                                             for block in bpy.data.user_map()),
+              "Use static geometry without embedded scripts, drivers or animation.")
+        for obj in objects.values():
+            check(obj.data.polygons and not obj.data.color_attributes,
+                  "Use mesh faces with solid materials instead of vertex colors.")
+            check(len({loop.vertex_index for loop in obj.data.loops}) == len(obj.data.vertices),
+                  "Remove loose vertices. Only faces contribute to the exported size.")
+            check_size([d * abs(s) for d, s in zip(mesh_size(obj), obj.scale)])
     check(len(objects) + len(additions) <= 96, "Use at most 96 parts including additions.")
     if "selection" in job:
         selection = job["selection"]

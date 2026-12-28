@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { spawnSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
+import { decode, inspect } from "../skills/instafy-ar/scripts/glb.mjs";
 const skill = fileURLToPath(new URL("../skills/instafy-blender", import.meta.url));
 const id = (b) =>
   createHash("sha1")
@@ -28,21 +29,23 @@ function fixture(t) {
   const workspace = join(cwd, ".agents", "skills", "instafy-blender");
   cpSync(skill, workspace, { recursive: true });
   const cli = join(process.env.TEST_MANAGED_BLENDER ? "/opt/instafy/skill-packs/instafy-blender" : workspace, "scripts/blender.mjs");
-  const call = (args, env = process.env) =>
-    spawnSync(process.execPath, [cli, ...args], { env, cwd, timeout: 75000, encoding: "utf8" });
-  const run = (...args) => {
-    const a = call(args);
+  const call = (args, options) =>
+    spawnSync(process.execPath, [cli, ...args], { cwd, timeout: 75000, encoding: "utf8", ...options });
+  const invoke = (args, input) => {
+    const a = call(args, { input });
     assert.equal(a.status, 0, a.stderr);
     return JSON.parse(a.stdout);
   };
-  const bad = (args, pattern) => {
-    const a = call(args);
+  const run = (...args) => invoke(args);
+  const bpy = (input, ...args) => invoke(["bpy", ...args], input);
+  const bad = (args, pattern, input) => {
+    const a = call(args, { input });
     assert.equal(a.status, 1, a.stderr);
     assert.match(a.stderr, pattern);
   };
   const file = (name) => join(cwd, name);
   const put = (name, data) => write(file(name), JSON.stringify(data));
-  return { cwd, cli, call, run, bad, file, put };
+  return { cwd, cli, call, run, bpy, bad, file, put };
 }
 // Check the actual exported meshes as well as Blender's scene record.
 function preview(file, meta) {
@@ -60,6 +63,93 @@ function preview(file, meta) {
     }];
   }));
 }
+test("bpy builds a custom mesh, keeps a picked recolor through a native edit and undoes it", t => {
+  const { bpy, run, bad, file, put } = fixture(t);
+  const ramp = bpy(`import bpy
+scene = bpy.context.scene
+assert not scene.objects and scene.unit_settings.system == "METRIC"
+assert scene.unit_settings.scale_length == 1
+mesh = bpy.data.meshes.new("Wedge")
+vertices = [(x,y,z) for y in (-.04,.04) for x,z in [(-.06,0),(.06,0),(-.06,.04)]]
+mesh.from_pydata(vertices, [], [(0,1,2),(3,5,4),(0,3,4,1),(1,4,5,2),(2,5,3,0)])
+mat = bpy.data.materials.new("Clay")
+mat.diffuse_color = (1,0,0,1)
+mesh.materials.append(mat)
+scene.collection.objects.link(bpy.data.objects.new("Ramp", mesh))
+`, "ramp");
+  assert.deepEqual(ramp.sizeMmXYZ, [120, 80, 40]);
+  assert.equal(preview(file, ramp).Ramp.indices, 24);
+  // Inspect the exported geometry in AR's Y-up coordinate system, independently of Blender's record.
+  const arSize = model => {
+    const { size, min } = inspect(decode(read(file(model.glb.path))));
+    assert.equal(min[1], 0);
+    return size;
+  };
+  assert.deepEqual(arSize(ramp), [.12, .04, .08]);
+  const blue = run("recolor-part", ramp.glb.path, ramp.glb.blob, String(ramp.parts[0].nodeIndex), "#0000FF", "blue");
+  assert.equal(blue.selection.name, "Ramp");
+  assert.deepEqual(preview(file, blue).Ramp.color, [0, 0, 1, 1]);
+  const edit = `import bpy
+mesh = bpy.data.objects["Ramp"].data
+for v in mesh.vertices:
+    v.co.z *= 2
+mesh.update()`;
+  const high = bpy(edit, blue.blend.path, blue.blend.blob, "high");
+  assert.deepEqual(high.sizeMmXYZ, [120, 80, 80]);
+  assert.deepEqual(arSize(high), [.12, .08, .08]);
+  assert.deepEqual(preview(file, high), preview(file, blue));
+  assert.equal(high.parentBlob, blue.blend.blob);
+  assert.equal(high.parentRecordBlob, id(read(file("blue.scene.json"))));
+  const undo = run("undo", high.glb.path, high.glb.blob, id(read(file("high.scene.json"))), blue.glb.path, "undo");
+  assert.deepEqual(read(file(undo.blend.path)), read(file(blue.blend.path)));
+  assert.deepEqual(read(file(undo.glb.path)), read(file(blue.glb.path)));
+
+  bad(["bpy", blue.blend.path, ramp.blend.blob, "no"], /changed|stale/i, edit);
+  const incomplete = JSON.parse(read(file("ramp.scene.json")));
+  delete incomplete.parts;
+  put("ramp.scene.json", incomplete);
+  bad(["bpy", ramp.blend.path, ramp.blend.blob, "no"], /matching record|saved record/i, edit);
+  copyFileSync(file(ramp.glb.path), file(blue.glb.path));
+  bad(["bpy", blue.blend.path, blue.blend.blob, "no"], /match|preview|record/i, edit);
+  for (const ext of ["blend", "glb", "scene.json"]) assert(!existsSync(file("no." + ext)));
+});
+
+test("contact checks cover a detailed closed mesh and still bound larger drafts", t => {
+  const { bpy } = fixture(t);
+  const model = segments => `import bpy
+bpy.ops.mesh.primitive_cube_add(size=.10, location=(0, 0, .05))
+bpy.ops.mesh.primitive_torus_add(major_radius=.04, minor_radius=.005,
+    major_segments=${segments}, minor_segments=48, location=(0, 0, .106))
+`;
+  // 4,032 vertices and 8,064 triangles, one millimetre above the block.
+  const ring = bpy(model(84), "ring");
+  assert.equal(ring.connections.components, 2);
+  assert.equal(ring.connections.gaps[0].mm, 1);
+  const touching = bpy(model(84) + "bpy.context.object.location.z -= .002\n", "touch");
+  assert.equal(touching.connections.components, 1);
+  assert.match(bpy(model(96), "dense").connections.incomplete, /detail/);
+});
+
+test("bpy reports the author's line and refuses unsupported scenes without publishing", t => {
+  const { bad, file } = fixture(t);
+  bad(["bpy", "no"], /line 2\b.*bad dimensions/i, "import bpy\nraise ValueError('bad dimensions')");
+  bad(["bpy", "no"], /mesh/i, "import bpy\nbpy.ops.object.camera_add()");
+  bad(["bpy", "no"], /loose/i, `import bpy
+bpy.ops.mesh.primitive_cube_add(size=.1)
+mesh = bpy.context.object.data
+mesh.vertices.add(1)
+mesh.vertices[-1].co = (0,0,1)
+mesh.update()
+`);
+  bad(["bpy", "no"], /embedded scripts/i, `import bpy
+bpy.ops.mesh.primitive_cube_add(size=.1)
+text = bpy.data.texts.new("extra.py")
+text.use_fake_user = True
+text.write("# embedded")
+`);
+  for (const ext of ["blend", "glb", "scene.json"]) assert(!existsSync(file("no." + ext)));
+});
+
 test("a photo reference scales the whole model, survives edits, corrects and undoes", (t) => {
   const { run, bad, file, put } = fixture(t);
   const lamp = JSON.parse(read(join(skill, "examples/lamp.json")));
@@ -290,7 +380,7 @@ test("setup reports a missing installation and refuses a workspace executable", 
   const { call, file } = fixture(t);
   copyFileSync(process.execPath, file("blender"));
   for (const program of [file("missing"), file("blender"), "relative"]) {
-    const a = call(["doctor"], { ...process.env, BLENDER_BIN: program });
+    const a = call(["doctor"], { env: { ...process.env, BLENDER_BIN: program } });
     assert.equal(a.status, 1);
     assert.match(a.stderr, /unavailable on this runtime/);
   }

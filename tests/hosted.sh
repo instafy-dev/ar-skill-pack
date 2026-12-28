@@ -57,7 +57,9 @@ fi
 worker() {
   local space=$1 network=$2 stem=${!#}  # Every command ends with the output stem.
   shift 2
-  "${runner[@]}" --network "$network" \
+  local -a options=("${runner[@]}")
+  if [[ "$1" == bpy ]]; then options+=(-i); fi
+  "${options[@]}" --network "$network" \
     --mount "type=bind,src=$tmp/$space,dst=/workspace/space" \
     --mount "type=bind,src=$tmp/cache,dst=/workspace/.cache" \
     "${command[@]}" "$@" >"$tmp/$stem.json"
@@ -69,6 +71,23 @@ cp "$tmp/first"/radio.{blend,glb,scene.json} "$tmp/second/"
 cp skills/instafy-blender/examples/teal.json "$tmp/second/"
 blob=$(git hash-object "$tmp/first/radio.blend")
 worker second none revise radio.blend "$blob" teal.json revised
+
+# Only the normal three saved files cross workers. No script or modeling state.
+worker first none bpy pull <<'PY'
+import bpy
+bpy.ops.mesh.primitive_torus_add(major_radius=.04, minor_radius=.005,
+    major_segments=64, minor_segments=16, location=(0, 0, .005))
+pull = bpy.context.object
+pull.name = "Pull"
+material = bpy.data.materials.new("Brass")
+material.use_nodes = True
+pull.data.materials.append(material)
+PY
+cp "$tmp/first"/pull.{blend,glb,scene.json} "$tmp/second/"
+worker second none bpy pull.blend "$(git hash-object "$tmp/first/pull.blend")" oval <<'PY'
+import bpy
+bpy.data.objects["Pull"].scale.x = 1.5
+PY
 
 # Widen the existing assembly, then add a stand in absolute millimeters.
 cat >"$tmp/second/resize.json" <<'JSON'
@@ -175,6 +194,11 @@ def meshes(name, bounds=None):
     return out
 
 first = check("first", "radio", "miss", 50)
+pull = check("first", "pull", "hit", 1)
+oval = check("second", "oval", "hit", 1)
+assert pull["sizeMmXYZ"] == [90, 90, 10] and oval["sizeMmXYZ"] == [135, 90, 10]
+assert oval["parentBlob"] == pull["blend"]["blob"]
+assert oval["parts"][0]["name"] == "Pull"
 second = check("second", "revised", "hit", 50)
 assert first["blend"]["blob"] == second["parentBlob"] != second["blend"]["blob"]
 assert first["glb"]["blob"] != second["glb"]["blob"]

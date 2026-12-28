@@ -6,19 +6,27 @@ const sceneLimit = 16 * 1024 ** 2;
 
 // A manual .blend save may be newer than its record. Such a scene is still
 // editable, but its previous GLB cannot be restored as a verified parent.
-export function captureParent(source, sourceBlob, { input, hash }) {
+export function captureParent(source, sourceBlob, { input, hash, blend }) {
   const stem = source.slice(0, -6);
   try {
     const bytes = input(stem + ".scene.json", ".scene.json", recordLimit);
     const meta = JSON.parse(bytes);
-    if (meta.blend.path === source && meta.blend.blob === sourceBlob &&
-        meta.glb.path === stem + ".glb" &&
-        meta.glb.blob === hash(input(stem + ".glb", ".glb", previewLimit))) {
+    const glb = input(stem + ".glb", ".glb", previewLimit);
+    if (savedTrio(stem, meta, glb, blend ?? input(source, ".blend", sceneLimit), hash) &&
+        meta.blend.blob === sourceBlob) {
       return hash(bytes);
     }
   } catch {
     // Missing or unreadable optional history cannot authorize an undo.
   }
+}
+
+function savedTrio(base, meta, glb, blend, hash) {
+  return meta.glb?.path === base + ".glb" && meta.glb.blob === hash(glb) && meta.glb.bytes === glb.length &&
+    meta.blend?.path === base + ".blend" && meta.blend.blob === hash(blend) &&
+    meta.blend.bytes === blend.length && typeof meta.blender === "string" &&
+    Array.isArray(meta.sizeMmXYZ) && meta.sizeMmXYZ.length === 3 &&
+    meta.sizeMmXYZ.every(n => Number.isFinite(n) && n > 0) && matchesParts(glb, meta.parts);
 }
 
 function matchesParts(preview, parts) {
@@ -52,11 +60,7 @@ export function verifiedPair(current, expected, recordBlob, parent, { input, has
     required(hash(bytes) === expectedRecord, "Scene record changed. Check the saved revision.");
     const meta = JSON.parse(bytes);
     const blend = snapshot(base + ".blend", ".blend", sceneLimit);
-    required(meta.glb?.path === path && meta.glb.blob === hash(glb) && meta.glb.bytes === glb.length &&
-      meta.blend?.path === base + ".blend" && meta.blend.blob === hash(blend) &&
-      meta.blend.bytes === blend.length && typeof meta.blender === "string" &&
-      Array.isArray(meta.sizeMmXYZ) && meta.sizeMmXYZ.length === 3 &&
-      meta.sizeMmXYZ.every(n => Number.isFinite(n) && n > 0) && matchesParts(glb, meta.parts),
+    required(savedTrio(base, meta, glb, blend, hash),
       "Scene and preview must match their saved record.");
     return { meta, glb, blend };
   }

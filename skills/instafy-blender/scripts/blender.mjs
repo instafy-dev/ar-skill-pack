@@ -1,4 +1,4 @@
-// Runtime-side launcher. Model requests are data, never Python source or shell arguments.
+// Only the explicit bpy command accepts code, via stdin. Records and recipes are data.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -7,7 +7,6 @@ import {
   constants as c,
   openSync,
   closeSync,
-  readFileSync as read,
   writeFileSync as write,
   fstatSync,
   mkdtempSync,
@@ -35,12 +34,12 @@ const required = (ok, message) => {
 const root = realpathSync(".");
 const fileName = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}$/;
 const mib = 1024 ** 2;
-function input(name, extension, limit) {
+function input(name, extension, limit, dir = root) {
   required(
     fileName.test(name) && name.endsWith(extension),
     "Use a simple " + extension + " filename at the workspace root.",
   );
-  const fd = openSync(name, c.O_RDONLY | c.O_NOFOLLOW | c.O_NONBLOCK);
+  const fd = openSync(join(dir, name), c.O_RDONLY | c.O_NOFOLLOW | c.O_NONBLOCK);
   try {
     const s = fstatSync(fd);
     required(
@@ -148,8 +147,8 @@ async function binary(folder, projectCache) {
     "Blender unavailable on this runtime. Install Blender 4.5 LTS or 4.3.2 on the selected runtime or set BLENDER_BIN to its trusted absolute executable outside this workspace.",
   );
 }
-async function run(folder, program, environment) {
-  const worker = fileURLToPath(new URL("./scene.py", import.meta.url));
+async function run(folder, program, environment, author = false) {
+  const worker = join(pack, "scripts", author ? "author.py" : "scene.py");
   const child = spawn(
     program,
     [
@@ -194,15 +193,28 @@ async function run(folder, program, environment) {
     if (code !== 0) {
       let message = "Blender failed. Check that the selected runtime supports Blender 4.5 LTS or 4.3.2.";
       try {
-        message = JSON.parse(read(join(folder, "failure.json"))).error;
+        message = JSON.parse(input("failure.json", ".json", 4096, folder)).error;
       } catch {}
       fail(message);
     }
-    return JSON.parse(read(join(folder, "result.json")));
+    if (!author) return JSON.parse(input("result.json", ".json", mib, folder));
   } finally {
     clearTimeout(timer);
     for (const sig of ["SIGTERM", "SIGINT"]) process.off(sig, cancel);
   }
+}
+async function pythonSource() {
+  required(!process.stdin.isTTY, "Supply the new Blender Python script on stdin.");
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of process.stdin) {
+    length += chunk.length;
+    required(length <= 64 * 1024, "Keep Python input on stdin within 64 KiB.");
+    chunks.push(chunk);
+  }
+  const source = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+  required(source.trim() && !source.includes("\0"), "Supply nonempty Python on stdin without NUL bytes.");
+  return source;
 }
 // Publish only under unused names. Roll back only our own files on failure.
 function publish(files) {
@@ -314,14 +326,16 @@ async function main(args) {
   }
   const [action] = args;
   if (action === "undo") return undo(args, { input, hash, required, fileName, publish });
-  const repeat = action === "repeat-size",
+  const native = action === "bpy",
+    repeat = action === "repeat-size",
     inspect = action === "part-scope" || (repeat && args.length === 7),
-    build = action === "build",
+    build = action === "build" || (native && args.length === 2),
     doctor = action === "doctor",
     part = action === "recolor-part" || action === "change-part";
   required(
     (doctor && args.length === 1) ||
-      (build && args.length === 3) ||
+      (action === "build" && args.length === 3) ||
+      (native && (args.length === 2 || args.length === 4)) ||
       (part && args.length === 6) || (action === "part-scope" && args.length === 4) ||
       (repeat && (args.length === 7 || args.length === 8)) ||
       (action === "revise" && args.length === 5),
@@ -332,12 +346,18 @@ async function main(args) {
   const selected = part || inspect || repeat ? selectedPart(args) : null;
   const sourcePath = selected?.scene ?? args[1],
     sourceBlob = selected ? selected.sourceBlob : args[2];
-  const job = { action: inspect ? "part-scope" : part || repeat ? "revise" : action };
+  const job = { action: inspect ? "part-scope" : part || repeat || native ? "revise" : action };
   if (selected) job.selection = selected.selection;
   if (repeat) job.previousSelection = selected.previous.selection;
-  let source, parentRecordBlob;
+  let source, parentRecordBlob, script;
   if (!doctor) {
-    job.request = selected?.request ?? JSON.parse(input(args.at(-2), ".json", 64 * 1024));
+    if (native) {
+      script = await pythonSource();
+      job.request = { changes: [] };
+      job.authored = true;
+    } else {
+      job.request = selected?.request ?? JSON.parse(input(args.at(-2), ".json", 64 * 1024));
+    }
     if (!build) {
       source = input(sourcePath, ".blend", 16 * mib);
       required(
@@ -345,14 +365,25 @@ async function main(args) {
         "Scene changed. Review the saved source and refresh the preview.",
       );
       if (job.action === "revise") {
-        parentRecordBlob = repeat ? args[4] : captureParent(sourcePath, sourceBlob, { input, hash });
+        parentRecordBlob = repeat ? args[4] : captureParent(sourcePath, sourceBlob, { input, hash, blend: source });
+        if (native) required(parentRecordBlob, "Use a saved scene with a matching record and preview.");
       }
     }
   }
   const folder = mkdtempSync(join(pack === managed || projectCache ? "/tmp" : tmpdir(), "instafy-blender-"));
   try {
     const { executable, environment, ...tool } = await binary(folder, projectCache);
-    if (source) write(join(folder, "source.blend"), source, { mode: 0o600 });
+    // Reopen the draft in a fresh Blender process. Author code never runs in
+    // the validator or supplies the preview, node mapping or scene record.
+    let scene = source;
+    if (native) {
+      const draft = mkdtempSync(join(folder, "author-"));
+      if (source) write(join(draft, "source.blend"), source, { mode: 0o600 });
+      write(join(draft, "model.py"), script, { mode: 0o600 });
+      await run(draft, executable, environment, true);
+      scene = input("draft.blend", ".blend", 16 * mib, draft);
+    }
+    if (scene) write(join(folder, "source.blend"), scene, { mode: 0o600, flag: "wx" });
     if (repeat) write(join(folder, "previous.blend"), selected.previous.blend, { mode: 0o600 });
     write(join(folder, "job.json"), JSON.stringify(job), { mode: 0o600 });
     const result = await run(folder, executable, environment);
@@ -382,7 +413,7 @@ async function main(args) {
         stat.isFile() && stat.size > 0 && stat.size <= limit * mib,
         "Output exceeds this workspace or preview limit.",
       );
-      const bytes = read(path),
+      const bytes = input("scene." + ext, "." + ext, limit * mib, folder),
         name = stem + "." + ext;
       result[ext] = { path: name, blob: hash(bytes), bytes: bytes.length };
       files.push([name, bytes]);
@@ -395,7 +426,7 @@ async function main(args) {
       selected?.recheck();
       result.parentBlob = sourceBlob;
       if (parentRecordBlob) {
-        required(parentRecordBlob === captureParent(sourcePath, sourceBlob, { input, hash }),
+        required(parentRecordBlob === captureParent(sourcePath, sourceBlob, { input, hash, blend: source }),
           "Parent record or preview changed during the edit. Reopen the latest version.");
         result.parentRecordBlob = parentRecordBlob;
       }
@@ -430,6 +461,8 @@ if (args.length === 1 && args[0] === "--pack-dir") {
   console.log([
     "Instafy Blender — run from the workspace root with unused output names.",
     "  blend-scene doctor",
+    "  blend-scene bpy [SOURCE.blend EXPECTED_GIT_BLOB] OUTPUT < freshly-authored-python",
+    "    Supply trusted Python on stdin. Starts empty or edits a verified save. See references/bpy.md.",
     "  blend-scene build RECIPE.json OUTPUT",
     "  blend-scene revise SOURCE.blend EXPECTED_GIT_BLOB CHANGES.json OUTPUT",
     "    CHANGES.json can include scale [x,y,z] factors, changes to named parts and add for new parts.",

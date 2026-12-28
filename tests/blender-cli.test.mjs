@@ -48,6 +48,7 @@ test("the runtime can discover the Blender CLI without a tool or a working cache
   assert.equal(run("--pack-dir"), skill);
   const help = run("--help");
   assert.match(help, /blend-scene build/);
+  assert.match(help, /blend-scene bpy/);
   assert.match(help, /--project-cache/);
   assert.match(help, /scene-edit recolor-part/);
   assert.match(help, /scene-edit change-part/);
@@ -61,6 +62,27 @@ test("the runtime can discover the Blender CLI without a tool or a working cache
   assert.match(repeat, /^scene-edit repeat-size /);
   assert.match(repeat, /nextWrite.resize .*without scope/);
   assert.equal(run("repeat-size", "-h"), repeat);
+  assert.deepEqual(readdirSync(cwd), []);
+});
+
+test("bpy validates bounded UTF-8 stdin before provisioning and takes no script path", (t) => {
+  const cli = fileURLToPath(new URL("../skills/instafy-blender/scripts/blender.mjs", import.meta.url));
+  const cwd = mkdtempSync(join(tmpdir(), "blender-input-"));
+  t.after(() => rmSync(cwd, { force: true, recursive: true }));
+  const error = (input, ...args) => {
+    const result = spawnSync(process.execPath, [cli, "bpy", ...args, "model"], {
+      input, cwd, env: { BLENDER_BIN: join(cwd, "missing") }, encoding: "utf8", timeout: 5000,
+    });
+    assert.equal(result.status, 1, result.stderr);
+    return JSON.parse(result.stderr).error;
+  };
+  const limit = "#" + "é".repeat(32767) + "\n";
+  assert.match(error(limit), /unavailable on this runtime/);
+  assert.match(error(limit + "a"), /64 KiB/);
+  assert.match(error(""), /nonempty/i);
+  assert.match(error("pass\0"), /NUL/);
+  assert.match(error(Buffer.from([0xff])), /UTF-8/i);
+  assert.match(error("pass", "imported.py"), /help|arguments|stdin/i);
   assert.deepEqual(readdirSync(cwd), []);
 });
 
