@@ -29,7 +29,7 @@ For routine changes omit placement. Use the saved sizes and centers. Keep the lo
 
 ## Check the connections
 
-Build and revise inspect evaluated mesh surfaces on multi-part models, including bevels, rotation and the final scale. `connections.components` counts connected groups. By default `connections.gaps` lists the shortest bridges between groups, with the two names and distance in mm. Treat these as leads to inspect. Closest neighbors may have no intended joint.
+Each multi-part save checks evaluated mesh surfaces, including bevels, rotation and the final scale. `connections.components` counts connected groups. By default `connections.gaps` lists the shortest bridges between groups, with the two names and distance in mm. Treat these as leads to inspect. Closest neighbors may have no intended joint.
 
 When specific surfaces must meet, include a top-level list of up to 96 unique named pairs, for example `"joints":[["Foot","Stem"],["Stem","Shade"]]`. List each intended contact, including each leg against its support. Now gaps report only missing declared joints, even if a different path connects those parts. Separate objects may remain disconnected. Use `"joints":[]` for an intentionally exploded view. A revision inherits the list unless replaced.
 

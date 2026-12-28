@@ -114,6 +114,22 @@ mesh.update()`;
   for (const ext of ["blend", "glb", "scene.json"]) assert(!existsSync(file("no." + ext)));
 });
 
+test("contact checks cover a detailed closed mesh and still bound larger drafts", t => {
+  const { bpy } = fixture(t);
+  const model = segments => `import bpy
+bpy.ops.mesh.primitive_cube_add(size=.10, location=(0, 0, .05))
+bpy.ops.mesh.primitive_torus_add(major_radius=.04, minor_radius=.005,
+    major_segments=${segments}, minor_segments=48, location=(0, 0, .106))
+`;
+  // 4,032 vertices and 8,064 triangles, one millimetre above the block.
+  const ring = bpy(model(84), "ring");
+  assert.equal(ring.connections.components, 2);
+  assert.equal(ring.connections.gaps[0].mm, 1);
+  const touching = bpy(model(84) + "bpy.context.object.location.z -= .002\n", "touch");
+  assert.equal(touching.connections.components, 1);
+  assert.match(bpy(model(96), "dense").connections.incomplete, /detail/);
+});
+
 test("bpy reports the author's line and refuses unsupported scenes without publishing", t => {
   const { bad, file } = fixture(t);
   bad(["bpy", "no"], /line 2\b.*bad dimensions/i, "import bpy\nraise ValueError('bad dimensions')");
